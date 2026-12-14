@@ -1,0 +1,79 @@
+{
+ "enphosian": {
+  "title": "Enphosians",
+  "image": "enphosian.webp",
+  "facts": [
+   "So, you've run into one of us. Splash water on me and my goo melts. I get terribly confused, and you might just get away. Might.",
+   "Please don't shine bright or flashing lights at us. Our eyes are sensitive, we go blind for a moment, and you get to attack or run. Rude.",
+   "Some of us really don't like loud noises, so making one could scare us off. I'd save that for your last resort.",
+   "Didn't scare me off with all that noise? Well, others might hear you, come to help, and then I'm the one fleeing.",
+   "Some of us enjoy riding Enphosorbs, though we rarely do it. One of ours, now captured, called it a \"fun activity\".",
+   "Do not call us glaggles. We may share similar features, but we are NOT glaggles.",
+   "Go ahead, touch one of us, even a neutralized one. You'll run a very high risk of becoming an Enfosi.",
+   "You think we all share one name? We have different first names (Enphotic, when romanized, uses apostrophes and letters like x, z, e and y), but our last name is always \"Enphosian\". No matter what.",
+   "Mimics and Risios are named the way we are: their last name is their species.",
+   "Why do our names work like that? Enphoso simply doesn't want us leaving him and ending up like the Paleoglags.",
+   "You think we're mindless? We are fully aware and conscious of what we do. In fact, most of us enjoy attacking Glaggles!",
+   "When one of us dies, our eyes turn circular and bulge out of their sockets. Quite uncanny, isn't it?",
+   "Our corpses release small, dark fumes of Enphosian particles when we die, so standing near one is pretty dangerous for you.",
+   "When we evaporate, the eyes go first, and the rest of our goo follows.",
+   "Even dead, we're useful. Our corpses have been hidden around Glaggleland and other populated areas as weapons.",
+   "We can live up to 150 years on average! How old!"
+  ]
+ },
+ "risio": {
+  "title": "Risios",
+  "image": "risio.webp",
+  "facts": [
+   "Our Risios are so fast because of a machine inside them, made of Enphosium and some of our goo. Technically that makes them cyborgs. You're still studying it, aren't you?",
+   "You will rarely come across a Risio, thanks to the Fungolord Risiomurk-4000. Lucky you.",
+   "Around 2023, Enphoso started considering making Risios again. We're building underground bunkers all over Glaggleland right now. To protect the new ones? Probably.",
+   "Looking for our abandoned Risio bunkers? Most of them are in Mount Florgborp.",
+   "A group of Risios is called an Industry.",
+   "There's no such thing as a Risio Glooble. Risios can't reproduce.",
+   "Enphbobos are far too fragile and inexperienced to be made into Risios!",
+   "Our young Enphbobos do keep little wind-up Risios as toys, though!"
+  ]
+ },
+ "mimic": {
+  "title": "Mimics",
+  "image": "mimic.webp",
+  "facts": [
+   "The liquid inside our Mimics is highly toxic. Touch it and you'll get dizzy at once, then maybe pass out, or even die. It usually only shows while they transform, or after they're dead.",
+   "It's a bit rare to catch an untransformed Mimic dancing joyously like its Changlug counterpart. When they do, they're completely distracted.",
+   "Our Mimics can copy objects and even plants, often to hide. See a tree that looks off or liquid-y? Don't go near it, don't provoke it. Leave, and tell your authorities. If you can.",
+   "Want to spot a disguised Mimic? They call Thorn Glognuts \"Mr. Happy\".",
+   "A group of Mimics is called a Deception.",
+   "We become Unphosians when exposed to Unphosium. Mimics become Bonamimics!",
+   "Mimics aren't made of pure Enphosian goo, so turning into a Bonamimic is much messier and more unstable for them.",
+   "So far, every single conversion of a Mimic into a Bonamimic has been forced.",
+   "Because they shapeshift, all of our Mimics are genderfluid, and use whatever pronouns help them pass as whoever they're disguised as."
+  ]
+ },
+ "damillions": {
+  "title": "Damillions",
+  "image": "damillions.webp",
+  "facts": [
+   "Damillions may look like Enfosi, but they aren't. That isn't our goo on them.",
+   "Our goo does nothing to Damillions. They're immune.",
+   "Damillions seem to prefer Enphoso over The Peripheral Glag, because Enphoso takes more interest in their advancing technology.",
+   "Damillions joined Enphoso, yet claim they don't hate the other glaggles. Unlike us.",
+   "Damillions were titled \"The Sunshine Glaggles\" for living somewhere very sunny, and for their vibrant color.",
+   "Over time, species evolve and grow better, smarter and stronger to survive. That's simply all we did. He would've just held us back."
+  ]
+ },
+ "enphoso": {
+  "title": "Enphoso",
+  "image": "enphoso.webp",
+  "facts": [
+   "Enphoso /ɛnfˈə͡ʊzə͡ʊ/, our great and malevolent master, wields immense power to destroy Glaggleland, or infiltrate it with his vast armies of us.",
+   "Our master is one of the greatest threats to Glaggleland right now, right alongside the KEDA outbreak infecting your wildlife and citizens.",
+   "Little is known about our master, except that his sole motive in life is to subdue and destroy Glaggleland.",
+   "Enphoso has stood against Glaggleland and its precursors since ancient times. He resides in his pocket dimension, Enphosius.",
+   "Our master destroyed Blibble's Field and wiped out Gazoland with a thick fog, presumably made of our particles. Glorious.",
+   "After a great battle with the Glaggle forces, our master was defeated and fled to the Enphosian Pyramidian to recover. Where is he now? Unknown. But don't expect him to rest for long.",
+   "Our master has no \"true\" form. He is hardened flesh of black goo that takes the shape of many humanoids.",
+   "Our master has an opposite, Unphoso: cheerful, happy and silly. He nearly matches our master's power but uses it for \"good\", like turning us into Unphosians. Disgusting."
+  ]
+ }
+}
