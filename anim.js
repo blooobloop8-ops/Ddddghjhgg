@@ -2,7 +2,7 @@ import { readPng } from "./media.js";
 import { LINE_MUTE, nope, oops, where, withFiles } from "./shared.js";
 // ---- animated gif commands: /bounce /slide /spin /shake /pulse /dvd /infinity /jumpscare /loophole /morph /circle /blob ----
 // no libraries: this reads gifs/pngs, then writes a transparent animated gif by hand.
-const ANIM_MAX = 300; // longest side (px) of the picture inside the gif
+const ANIM_MAX = 480; // longest side (px) of the picture inside the gif
 const ANIM_LIMIT = 8e6; // biggest gif we will upload, in bytes
 const PIXEL_LIMIT = 2.5e6; // an original bigger than this (width x height) is never downloaded whole, only shrunk copies of it
 const smallEnough = f => (f.width || 0) * (f.height || 0) <= PIXEL_LIMIT && (f.size || 0) <= 6e6;
@@ -149,7 +149,20 @@ function makePalette(frames) {
     table[(n + 1) * 3 + 1] = Math.min(255, Math.round(g / bx.pop * 4 + 2));
     table[(n + 1) * 3 + 2] = Math.min(255, Math.round(b / bx.pop * 4 + 2));
   });
-  return { table, lut, key };
+  // colours made by smooth resampling were never in the source, so find the closest palette entry (cached)
+  const cache = new Uint8Array(1 << 18), count = boxes.length;
+  const nearest = (r, g, b) => {
+    const k = key(r, g, b);
+    if (lut[k]) return lut[k];
+    if (cache[k]) return cache[k];
+    let best = 1, bd = Infinity;
+    for (let n = 1; n <= count; n++) {
+      const dr = table[n * 3] - r, dg = table[n * 3 + 1] - g, db = table[n * 3 + 2] - b, d = dr * dr * 2 + dg * dg * 4 + db * db * 3;
+      if (d < bd) { bd = d; best = n; }
+    }
+    return (cache[k] = best);
+  };
+  return { table, lut, key, nearest };
 }
 
 // gif writer
@@ -192,8 +205,10 @@ function writeGif(ow, oh, table, frames, delay, loop = true) {
   return new Blob(parts, { type: "image/gif" });
 }
 
-// draws the picture (palette indexes) rotated and scaled around (cx, cy); returns just the rectangle that changed
-function drawSprite(src, sw, sh, ow, oh, cx, cy, ang, sx, sy = sx) {
+// draws the picture rotated and scaled around (cx, cy); returns just the rectangle that changed.
+// it samples the full-colour picture smoothly (bilinear) and only then picks a palette colour, so moving and
+// resizing no longer turns the picture into blocky, smeared pixels
+function drawSprite(src, sw, sh, ow, oh, cx, cy, ang, sx, sy = sx, pal) {
   const cos = Math.cos(ang), sin = Math.sin(ang), hx = sw / 2, hy = sh / 2;
   // rotate first, then stretch, so a squash stays flat on the screen even while spinning
   const ex = sx * (Math.abs(cos) * hx + Math.abs(sin) * hy), ey = sy * (Math.abs(sin) * hx + Math.abs(cos) * hy);
@@ -202,14 +217,31 @@ function drawSprite(src, sw, sh, ow, oh, cx, cy, ang, sx, sy = sx) {
   if (x1 <= x0 || y1 <= y0) return { x: 0, y: 0, w: 1, h: 1, data: new Uint8Array(1) };
   const rw = x1 - x0, rh = y1 - y0, data = new Uint8Array(rw * rh);
   let minX = rw, maxX = -1, minY = rh, maxY = -1;
+  // when the picture is drawn much smaller than it is, average a few samples per pixel so it doesn't get jagged
+  const ss = Math.min(sx, sy) < 0.6 ? 2 : 1, step = 1 / ss;
+  const px = (u, v, acc) => { // bilinear sample, alpha-weighted, adds into acc [r, g, b, a, weight]
+    const fu = Math.min(sw - 1, Math.max(0, u - 0.5)), fv = Math.min(sh - 1, Math.max(0, v - 0.5));
+    const iu = Math.floor(fu), iv = Math.floor(fv), tu = fu - iu, tv = fv - iv, ju = Math.min(sw - 1, iu + 1), jv = Math.min(sh - 1, iv + 1);
+    const w00 = (1 - tu) * (1 - tv), w10 = tu * (1 - tv), w01 = (1 - tu) * tv, w11 = tu * tv;
+    const a = (iv * sw + iu) * 4, b = (iv * sw + ju) * 4, c = (jv * sw + iu) * 4, d = (jv * sw + ju) * 4;
+    const a0 = src[a + 3] * w00, a1 = src[b + 3] * w10, a2 = src[c + 3] * w01, a3 = src[d + 3] * w11;
+    acc[0] += src[a] * a0 + src[b] * a1 + src[c] * a2 + src[d] * a3;
+    acc[1] += src[a + 1] * a0 + src[b + 1] * a1 + src[c + 1] * a2 + src[d + 1] * a3;
+    acc[2] += src[a + 2] * a0 + src[b + 2] * a1 + src[c + 2] * a2 + src[d + 2] * a3;
+    acc[3] += a0 + a1 + a2 + a3; acc[4]++;
+  };
+  const acc = [0, 0, 0, 0, 0];
   for (let y = 0; y < rh; y++) {
-    const dy = (y0 + y + 0.5 - cy) / sy;
     for (let x = 0; x < rw; x++) {
-      const dx = (x0 + x + 0.5 - cx) / sx;
-      const u = Math.floor(dx * cos + dy * sin + sw / 2), v = Math.floor(-dx * sin + dy * cos + sh / 2);
-      if (u < 0 || v < 0 || u >= sw || v >= sh) continue;
-      const c = src[v * sw + u];
-      if (!c) continue;
+      acc[0] = acc[1] = acc[2] = acc[3] = acc[4] = 0;
+      for (let j = 0; j < ss; j++) for (let i = 0; i < ss; i++) {
+        const dy = (y0 + y + (j + 0.5) * step - cy) / sy, dx = (x0 + x + (i + 0.5) * step - cx) / sx;
+        const u = dx * cos + dy * sin + hx, v = -dx * sin + dy * cos + hy;
+        if (u < 0 || v < 0 || u >= sw || v >= sh) continue;
+        px(u, v, acc);
+      }
+      if (acc[3] / (ss * ss) < 128) continue; // mostly see-through here
+      const c = pal.nearest(acc[0] / acc[3], acc[1] / acc[3], acc[2] / acc[3]);
       data[y * rw + x] = c;
       if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y;
     }
@@ -222,10 +254,10 @@ function drawSprite(src, sw, sh, ow, oh, cx, cy, ang, sx, sy = sx) {
 }
 
 // draws several copies of the picture on top of each other (largest first) into one full frame
-function drawLayers(src, sw, sh, ow, oh, layers, k) {
+function drawLayers(src, sw, sh, ow, oh, layers, k, pal) {
   const data = new Uint8Array(ow * oh);
   for (const p of layers) {
-    const r = drawSprite(src, sw, sh, ow, oh, p.cx, p.cy, p.ang || 0, k * (p.sx ?? p.s ?? 1), k * (p.sy ?? p.s ?? 1));
+    const r = drawSprite(src, sw, sh, ow, oh, p.cx, p.cy, p.ang || 0, k * (p.sx ?? p.s ?? 1), k * (p.sy ?? p.s ?? 1), pal);
     for (let y = 0; y < r.h; y++) for (let x = 0; x < r.w; x++) { const c = r.data[y * r.w + x]; if (c) data[(r.y + y) * ow + r.x + x] = c; }
   }
   return { x: 0, y: 0, w: ow, h: oh, data };
@@ -327,10 +359,10 @@ function prepareAnim(src) {
   const starts = [];
   let dur = 0;
   src.frames.forEach(f => { starts.push(dur); dur += f.delay; });
-  return { sw: src.w, sh: src.h, pal, idx, starts, dur };
+  return { sw: src.w, sh: src.h, pal, idx, rgba: src.frames.map(f => f.rgba), starts, dur };
 }
 function renderAnim(prep, name, o, k = 1) {
-  const { sw, sh, idx, starts, dur, pal } = prep, plan = animPlan(name, o, sw * k, sh * k);
+  const { sw, sh, idx, rgba, starts, dur, pal } = prep, plan = animPlan(name, o, sw * k, sh * k);
   const ms = Math.max(250, plan.ms);
   // an animated source plays through while the effect repeats, so a gif keeps moving
   const reps = plan.once ? 1 : idx.length > 1 ? Math.max(1, Math.min(Math.round(dur / ms), Math.floor(3500 / ms))) : 1;
@@ -340,8 +372,8 @@ function renderAnim(prep, name, o, k = 1) {
     const p = plan.at ? plan.at((j * reps / n) % 1) : {}, t = (j * total / n) % dur;
     let fi = 0;
     while (fi + 1 < starts.length && starts[fi + 1] <= t) fi++;
-    frames.push(plan.layers ? drawLayers(idx[fi], sw, sh, plan.ow, plan.oh, plan.layers((j * reps / n) % 1), k)
-      : drawSprite(idx[fi], sw, sh, plan.ow, plan.oh, p.cx, p.cy, p.ang || 0, k * (p.sx ?? p.s ?? 1), k * (p.sy ?? p.s ?? 1)));
+    frames.push(plan.layers ? drawLayers(rgba[fi], sw, sh, plan.ow, plan.oh, plan.layers((j * reps / n) % 1), k, pal)
+      : drawSprite(rgba[fi], sw, sh, plan.ow, plan.oh, p.cx, p.cy, p.ang || 0, k * (p.sx ?? p.s ?? 1), k * (p.sy ?? p.s ?? 1), pal));
   }
   return writeGif(plan.ow, plan.oh, pal.table, frames, delay, !plan.once);
 }
@@ -419,11 +451,13 @@ export async function loadMotionSource(file, env, max = 256) {
   return found || stillPicture(file, max);
 }
 
+// morph types: [how the first picture leaves, how the second arrives], each "sort", "fade" or "cut"
+const MORPH_TYPES = { default: null, inout: ["sort", "sort"], in: ["cut", "sort"], out: ["sort", "cut"], fadeinout: ["fade", "fade"], fadein: ["cut", "fade"], fadeout: ["fade", "cut"], none: ["cut", "cut"] };
 // morph: every pixel of the first picture travels to a place in the second one. pixels are matched by brightness,
 // they fly on curved paths at different moments (so they pile up in layers on the way) and turn into the second picture's colours as they land.
 function renderMorph(a, b, o, k) {
   // the gif is exactly as big as the first picture and never changes size; the second is scaled to fit inside it
-  const sc = Math.min(1, 200 / Math.max(a.w, a.h)) * k, W = Math.max(1, Math.round(a.w * sc)), H = Math.max(1, Math.round(a.h * sc));
+  const sc = Math.min(1, 300 / Math.max(a.w, a.h)) * k, W = Math.max(1, Math.round(a.w * sc)), H = Math.max(1, Math.round(a.h * sc));
   const fitTo = (src, mode) => {
     const out = new Uint8Array(W * H * 4), f = src.frames[0];
     const s2 = mode === "fill" ? null : (mode === "cover" ? Math.max : Math.min)(W / src.w, H / src.h);
@@ -453,6 +487,8 @@ function renderMorph(a, b, o, k) {
   }
   const M = Math.max(10, Math.min(100, Math.round((Math.min(10, o.duration ?? 1.5) * 1000) / 40))), still = 8, frames = [];
   const smooth = t => t * t * (3 - 2 * t);
+  const kind = MORPH_TYPES[o.type] ? o.type : "default";
+  if (kind === "default") {
   for (let f = 0; f < still * 2 + M; f++) {
     const g = f < still ? 0 : f >= still + M ? 1 : (f - still + 1) / M, rgba = new Uint8Array(W * H * 4);
     // the second picture waits underneath: it speckles in at first, then brightens as the pixels arrive
@@ -468,6 +504,49 @@ function renderMorph(a, b, o, k) {
       rgba[o4 + 3] = 255;
     }
     frames.push({ rgba, delay: 40 });
+  }
+  } else {
+    // staged types: the first picture leaves ("out"), then the second arrives ("in"). each half is a pixel sort, a fade, or just a cut.
+    // the sorted state is every pixel of the picture lined up by brightness (dark at the top, bright at the bottom) across the whole canvas.
+    const [outM, inM] = MORPH_TYPES[kind];
+    const xs = new Float32Array(N), ys = new Float32Array(N), nz = new Float32Array(N);
+    for (let n = 0; n < N; n++) { const cell = Math.min(W * H - 1, Math.floor(n * W * H / N)); xs[n] = cell % W; ys[n] = Math.floor(cell / W); nz[n] = rnd(n + 31337); }
+    const both = outM !== "cut" && inM !== "cut";
+    const Mo = outM === "cut" ? 0 : both ? Math.max(5, Math.round(M / 2)) : M, Mi = inM === "cut" ? 0 : both ? Math.max(5, Math.round(M / 2)) : M;
+    // where pixel n is when it travels from (ax, ay) to (bx, by), e is how far along (0 to 1) and g the phase it is in
+    const spot = (n, ax, ay, bx, by, g) => {
+      const e = smooth(Math.min(1, Math.max(0, (g - delay[n]) / 0.55))), dx = bx - ax, dy = by - ay, arc = Math.sin(Math.PI * e) * bend[n];
+      return [Math.round(ax + dx * e - dy * arc), Math.round(ay + dy * e + dx * arc)];
+    };
+    const frame = parts => {
+      const rgba = new Uint8Array(W * H * 4);
+      for (const [n, x, y, col, mix] of parts) {
+        if (x < 0 || y < 0 || x >= W || y >= H) continue;
+        const o4 = (y * W + x) * 4;
+        for (let c = 0; c < 3; c++) rgba[o4 + c] = mix === undefined ? col[n * 3 + c] : c0[n * 3 + c] + (c1[n * 3 + c] - c0[n * 3 + c]) * mix;
+        rgba[o4 + 3] = 255;
+      }
+      return rgba;
+    };
+    const rest = (n, which) => which === "A" ? [x0[n], y0[n]] : which === "B" ? [x1[n], y1[n]] : [xs[n], ys[n]]; // A, B or the sorted layout
+    const all = (which, col, keep) => { const out = []; for (let n = 0; n < N; n++) if (!keep || keep(n)) { const [x, y] = rest(n, which); out.push([n, x, y, col]); } return out; };
+    const push = parts => frames.push({ rgba: frame(parts), delay: 40 });
+    for (let f = 0; f < still; f++) push(all("A", c0));
+    // what is still on screen once the first picture has left
+    const left = outM === "cut" ? () => all("A", c0) : outM === "sort" ? () => all("S", c0) : () => [];
+    for (let f = 0; f < Mo; f++) {
+      const g = (f + 1) / Mo;
+      if (outM === "sort") push(Array.from({ length: N }, (_, n) => [n, ...spot(n, x0[n], y0[n], xs[n], ys[n], g), c0]));
+      else push(all("A", c0, n => nz[n] >= g)); // fade: pixels vanish one by one
+    }
+    if (both && outM === "sort") for (let f = 1; f <= 6; f++) push(all("S", c0).map(p => [p[0], p[1], p[2], null, f / 6])); // the sorted pixels change colour into the second picture's
+    for (let f = 0; f < Mi; f++) {
+      const g = (f + 1) / Mi;
+      if (inM === "sort") push(Array.from({ length: N }, (_, n) => [n, ...spot(n, xs[n], ys[n], x1[n], y1[n], g), c1]));
+      else push([...left().filter(p => nz[p[0]] >= g), ...all("B", c1, n => nz[n] < g)]); // fade: the second picture dissolves in over what is left
+    }
+    const last = all("B", c1);
+    for (let f = 0; f < still; f++) push(last);
   }
   const prep = prepareAnim({ w: W, h: H, frames });
   return writeGif(W, H, prep.pal.table, prep.idx.map(data => ({ x: 0, y: 0, w: W, h: H, data })), 4);
@@ -485,7 +564,9 @@ const infinityOptions = [att("attachment", "The picture, gif or video to fly abo
 const blobOptions = [att("attachment", "The picture, gif or video to squish"), secs("duration", "Seconds for one wobble, max 10 (default 1.5)"), squishOpt,
   px("owidth", "Width of the finished gif, in pixels", 32, 1000), px("oheight", "Height of the finished gif, in pixels", 32, 1000)];
 const morphOptions = [att("attachment", "The picture to start from (sets the size of the gif)"), att("attachment2", "The picture to turn into (scaled to fit)"), secs("duration", "Seconds the pixels take to move, max 10 (default 1.5)", 0.4),
-  { type: 3, name: "fit", description: "How the second picture fits the first (default: fit inside)", choices: [{ name: "Fit inside", value: "contain" }, { name: "Stretch to fill", value: "fill" }, { name: "Fill and crop", value: "cover" }] }];
+  { type: 3, name: "fit", description: "How the second picture fits the first (default: fit inside)", choices: [{ name: "Fit inside", value: "contain" }, { name: "Stretch to fill", value: "fill" }, { name: "Fill and crop", value: "cover" }] },
+  { type: 3, name: "type", description: "How the change happens (default: pixels fly across)", choices: [{ name: "Default", value: "default" }, { name: "In and out (both pictures get sorted)", value: "inout" }, { name: "In", value: "in" }, { name: "Out", value: "out" },
+    { name: "Fade in and out", value: "fadeinout" }, { name: "Fade in", value: "fadein" }, { name: "Fade out", value: "fadeout" }, { name: "None", value: "none" }] }];
 const animCmd = (name, description, options) => ({ name, description, ...where, options });
 export const ANIM_COMMANDS = [
   animCmd("dvd", "Makes a media of yours bounce around the screen like the DVD logo, nostalgic.", [att("attachment", "The picture, gif or video to bounce around"), speedOpt,
@@ -543,14 +624,14 @@ export async function sendAnimation(i, env) {
     }
     if (name === "morph") {
       const a = await loadAnimSource(files[options.attachment]), b = await loadAnimSource(files[options.attachment2]);
-      for (const k of [1, 0.7, 0.5]) {
+      for (const k of [1, 0.85, 0.7, 0.5]) {
         gif = renderMorph(a, b, options, k);
         if (gif.size <= ANIM_LIMIT) break;
       }
     } else {
       const prep = prepareAnim(await loadAnimSource(files[options.attachment]));
       // too big for Discord? shrink and try again
-      for (const k of [1, 0.7, 0.5]) {
+      for (const k of [1, 0.85, 0.7, 0.5]) {
         gif = renderAnim(prep, name, options, k);
         if (gif.size <= ANIM_LIMIT) break;
       }
