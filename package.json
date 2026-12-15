@@ -1,0 +1,1 @@
+{ "name": "mp4-service", "type": "module", "private": true, "scripts": { "start": "node server.js" } }
