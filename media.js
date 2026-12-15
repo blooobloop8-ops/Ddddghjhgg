@@ -107,6 +107,7 @@ export async function readPng(buffer) {
     const data = b.subarray(p + 8, p + 8 + len);
     if (name === "IHDR") {
       w = view.getUint32(p + 8); h = view.getUint32(p + 12); type = data[9];
+      if (w * h > 4e6) throw new Error("PNG too big to read here"); // the caller moves on to a shrunk copy
       if (data[8] !== 8 || data[12]) throw new Error("unsupported PNG");
     }
     if (name === "PLTE") palette = data;
@@ -330,7 +331,7 @@ export async function sendSpeech(i, env) {
       url.searchParams.set("height", Math.max(1, Math.round(file.height * scale)));
       // try the converted copy first, then the original file if it is already a PNG
       const sources = [url.toString()];
-      if (file.content_type === "image/png") sources.push(file.url);
+      if (file.content_type === "image/png" && file.width * file.height <= 2.5e6 && file.size <= 6e6) sources.push(file.url); // the untouched original only if small
       // backup converter: images.weserv.nl, a free service run by someone else
       sources.push("https://images.weserv.nl/?" + new URLSearchParams(
         // videos: convert Discord's thumbnail of the video, since weserv cannot open video files
@@ -338,7 +339,7 @@ export async function sendSpeech(i, env) {
       let problem;
       for (const source of sources) {
         try {
-          const r = await fetch(source, { headers: { "User-Agent": "DiscordBot (https://discord.com, 1.0)" } });
+          const r = await fetch(source, { headers: { "User-Agent": "DiscordBot (https://discord.com, 1.0)" }, signal: AbortSignal.timeout(15000) });
           const type = r.headers.get("content-type");
           if (!r.ok || !String(type).startsWith("image/png")) throw new Error(`download ${r.status} from ${new URL(source).hostname} (${file.content_type})`);
           picture = await readPng(await r.arrayBuffer());

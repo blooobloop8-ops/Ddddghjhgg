@@ -4,12 +4,17 @@ import { LINE_MUTE, nope, oops, where, withFiles } from "./shared.js";
 // no libraries: this reads gifs/pngs, then writes a transparent animated gif by hand.
 const ANIM_MAX = 300; // longest side (px) of the picture inside the gif
 const ANIM_LIMIT = 8e6; // biggest gif we will upload, in bytes
+const PIXEL_LIMIT = 2.5e6; // an original bigger than this (width x height) is never downloaded whole, only shrunk copies of it
+const smallEnough = f => (f.width || 0) * (f.height || 0) <= PIXEL_LIMIT && (f.size || 0) <= 6e6;
+// every download gets a time limit, so a stuck one can't leave the bot "thinking" forever
+const grab = url => fetch(url, { headers: { "User-Agent": "DiscordBot (https://discord.com, 1.0)" }, signal: AbortSignal.timeout(15000) });
 
 // gif reader: every frame comes out as small RGBA, already composited (disposal + transparency handled)
 function readGif(buffer, maxDim) {
   const b = new Uint8Array(buffer);
   if (String.fromCharCode(...b.subarray(0, 4)) !== "GIF8") throw new Error("not a gif");
   const W = b[6] | (b[7] << 8), H = b[8] | (b[9] << 8);
+  if (W * H > 6e6) throw new Error("gif too big");
   let p = 13, gct = null;
   if (b[10] & 0x80) { const n = 3 << ((b[10] & 7) + 1); gct = b.subarray(p, p + n); p += n; }
   const k = Math.min(1, maxDim / Math.max(W, H));
@@ -349,13 +354,13 @@ async function stillPicture(file) {
   url.searchParams.set("width", Math.max(1, Math.round(file.width * scale)));
   url.searchParams.set("height", Math.max(1, Math.round(file.height * scale)));
   const sources = [url.toString()];
-  if (file.content_type === "image/png") sources.push(file.url);
+  if (file.content_type === "image/png" && smallEnough(file)) sources.push(file.url); // the untouched original only if it is small
   sources.push("https://images.weserv.nl/?" + new URLSearchParams(
     { url: String(file.content_type).startsWith("video/") ? url.toString() : file.url, output: "png", w: String(ANIM_MAX), h: String(ANIM_MAX), fit: "inside", we: "" }));
   let problem;
   for (const source of sources) {
     try {
-      const r = await fetch(source, { headers: { "User-Agent": "DiscordBot (https://discord.com, 1.0)" } });
+      const r = await grab(source);
       if (!r.ok || !String(r.headers.get("content-type")).startsWith("image/png")) throw new Error(`download ${r.status} from ${new URL(source).hostname} (${file.content_type})`);
       const pic = await readPng(await r.arrayBuffer()), rgba = new Uint8Array(pic.w * pic.h * 4);
       for (let y = 0; y < pic.h; y++) for (let x = 0; x < pic.w; x++) rgba.set(pic.get(x, y), (y * pic.w + x) * 4);
@@ -374,43 +379,63 @@ async function loadAnimSource(file) {
     url.searchParams.set("width", Math.max(1, Math.round(file.width * scale)));
     url.searchParams.set("height", Math.max(1, Math.round(file.height * scale)));
     // the resized copy first (smaller, keeps the animation), then the original file
-    for (const source of [url.toString(), file.url]) {
+    for (const source of smallEnough(file) ? [url.toString(), file.url] : [url.toString()]) {
       try {
-        const r = await fetch(source, { headers: { "User-Agent": "DiscordBot (https://discord.com, 1.0)" } });
+        const r = await grab(source);
         if (!r.ok) throw new Error(`download ${r.status}`);
-        return readGif(await r.arrayBuffer(), ANIM_MAX);
+        const buf = await r.arrayBuffer();
+        if (buf.byteLength > 12e6) throw new Error("gif download too big");
+        return readGif(buf, ANIM_MAX);
       } catch (e) { console.log(e.stack); }
     }
   }
   return stillPicture(file); // videos animate their thumbnail
 }
 
-// morph: dissolves the first picture into the second while it squashes and grows
+// morph: every pixel of the first picture travels to a place in the second one. pixels are matched by brightness,
+// they fly on curved paths at different moments (so they pile up in layers on the way) and turn into the second picture's colours as they land.
 function renderMorph(a, b, o, k) {
   const W0 = Math.max(a.w, b.w), H0 = Math.max(a.h, b.h);
   const place = src => { const f = src.frames[0], out = new Uint8Array(W0 * H0 * 4), ox = Math.floor((W0 - src.w) / 2), oy = Math.floor((H0 - src.h) / 2);
     for (let y = 0; y < src.h; y++) out.set(f.rgba.subarray(y * src.w * 4, (y + 1) * src.w * 4), ((y + oy) * W0 + ox) * 4); return out; };
-  let A = place(a), B = place(b), W = W0, H = H0;
-  if (k < 1) { W = Math.max(1, Math.round(W0 * k)); H = Math.max(1, Math.round(H0 * k)); A = shrink(A, W0, H0, W, H); B = shrink(B, W0, H0, W, H); }
-  const steps = Math.max(6, Math.min(60, Math.round((Math.min(10, o.duration ?? 1.2) * 1000) / 50))), seq = [];
-  for (let n = 0; n < 10; n++) seq.push(0);
-  for (let n = 1; n <= steps; n++) seq.push(n / steps);
-  for (let n = 0; n < 10; n++) seq.push(1);
-  const at = (img, x, y, s) => { const ix = Math.floor((x + 0.5 - W / 2) / s + W / 2), iy = Math.floor((y + 0.5 - H / 2) / s + H / 2);
-    return ix < 0 || iy < 0 || ix >= W || iy >= H ? -1 : (iy * W + ix) * 4; };
-  const frames = seq.map(t => {
-    const e = t * t * (3 - 2 * t), sA = 1 - 0.3 * e, sB = 0.7 + 0.3 * e, rgba = new Uint8Array(W * H * 4);
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      const ia = at(A, x, y, sA), ib = at(B, x, y, sB);
-      const aa = ia < 0 ? 0 : A[ia + 3] * (1 - e), ab = ib < 0 ? 0 : B[ib + 3] * e, tot = aa + ab, o4 = (y * W + x) * 4;
-      if (tot <= 0) continue;
-      for (let c = 0; c < 3; c++) rgba[o4 + c] = ((ia < 0 ? 0 : A[ia + c] * aa) + (ib < 0 ? 0 : B[ib + c] * ab)) / tot;
-      rgba[o4 + 3] = Math.min(255, tot);
+  // keeps the pixel count (and so the work and the gif size) small
+  const sc = Math.min(1, 200 / Math.max(W0, H0)) * k, W = Math.max(1, Math.round(W0 * sc)), H = Math.max(1, Math.round(H0 * sc));
+  let A = place(a), B = place(b);
+  if (W !== W0 || H !== H0) { A = shrink(A, W0, H0, W, H); B = shrink(B, W0, H0, W, H); }
+  const sorted = img => {
+    const lum = new Float32Array(W * H), ids = [];
+    for (let i = 0; i < W * H; i++) if (img[i * 4 + 3] >= 128) { ids.push(i); lum[i] = img[i * 4] * 0.3 + img[i * 4 + 1] * 0.59 + img[i * 4 + 2] * 0.11; }
+    return ids.sort((p, q) => lum[p] - lum[q] || p - q);
+  };
+  const sa = sorted(A), sb = sorted(B);
+  if (!sa.length || !sb.length) throw nope("One of those pictures is completely see-through. I can't morph nothing.");
+  const N = Math.max(sa.length, sb.length);
+  const x0 = new Float32Array(N), y0 = new Float32Array(N), x1 = new Float32Array(N), y1 = new Float32Array(N);
+  const c0 = new Uint8Array(N * 3), c1 = new Uint8Array(N * 3), delay = new Float32Array(N), bend = new Float32Array(N);
+  const rnd = n => { let h = Math.imul(n + 1, 0x9e3779b1); h ^= h >>> 15; h = Math.imul(h, 0x85ebca6b); h ^= h >>> 13; return (h >>> 0) / 4294967296; };
+  for (let n = 0; n < N; n++) {
+    const ia = sa[Math.floor(n * sa.length / N)], ib = sb[Math.floor(n * sb.length / N)];
+    x0[n] = ia % W; y0[n] = Math.floor(ia / W); x1[n] = ib % W; y1[n] = Math.floor(ib / W);
+    for (let c = 0; c < 3; c++) { c0[n * 3 + c] = A[ia * 4 + c]; c1[n * 3 + c] = B[ib * 4 + c]; }
+    delay[n] = rnd(n) * 0.45; bend[n] = (rnd(n + 77777) - 0.5) * 0.7;
+  }
+  const M = Math.max(10, Math.min(100, Math.round((Math.min(10, o.duration ?? 1.5) * 1000) / 40))), still = 8, frames = [];
+  const smooth = t => t * t * (3 - 2 * t);
+  for (let f = 0; f < still * 2 + M; f++) {
+    const g = f < still ? 0 : f >= still + M ? 1 : (f - still + 1) / M, rgba = new Uint8Array(W * H * 4);
+    for (let n = 0; n < N; n++) {
+      const t = Math.min(1, Math.max(0, (g - delay[n]) / 0.55)), e = smooth(t);
+      const dx = x1[n] - x0[n], dy = y1[n] - y0[n], arc = Math.sin(Math.PI * e) * bend[n];
+      const x = Math.round(x0[n] + dx * e - dy * arc), y = Math.round(y0[n] + dy * e + dx * arc);
+      if (x < 0 || y < 0 || x >= W || y >= H) continue;
+      const cb = Math.min(1, Math.max(0, (e - 0.55) / 0.45)), o4 = (y * W + x) * 4;
+      for (let c = 0; c < 3; c++) rgba[o4 + c] = c0[n * 3 + c] + (c1[n * 3 + c] - c0[n * 3 + c]) * cb;
+      rgba[o4 + 3] = 255;
     }
-    return { rgba, delay: 50 };
-  });
+    frames.push({ rgba, delay: 40 });
+  }
   const prep = prepareAnim({ w: W, h: H, frames });
-  return writeGif(W, H, prep.pal.table, prep.idx.map(data => ({ x: 0, y: 0, w: W, h: H, data })), 5);
+  return writeGif(W, H, prep.pal.table, prep.idx.map(data => ({ x: 0, y: 0, w: W, h: H, data })), 4);
 }
 
 export { readGif, prepareAnim, renderAnim, renderMorph };
@@ -424,7 +449,7 @@ const infinityOptions = [att("attachment", "The picture, gif or video to fly abo
   px("owidth", "Width of the finished gif, in pixels", 32, 1000), px("oheight", "Height of the finished gif, in pixels", 32, 1000), secs("duration", "Seconds for one full lap, max 10 (default 4)")];
 const blobOptions = [att("attachment", "The picture, gif or video to squish"), secs("duration", "Seconds for one wobble, max 10 (default 1.5)"), squishOpt,
   px("owidth", "Width of the finished gif, in pixels", 32, 1000), px("oheight", "Height of the finished gif, in pixels", 32, 1000)];
-const morphOptions = [att("attachment", "The picture to start from"), att("attachment2", "The picture to turn into"), secs("duration", "Seconds the change takes, max 10 (default 1.2)", 0.2)];
+const morphOptions = [att("attachment", "The picture to start from"), att("attachment2", "The picture to turn into"), secs("duration", "Seconds the pixels take to move, max 10 (default 1.5)", 0.4)];
 const animCmd = (name, description, options) => ({ name, description, ...where, options });
 export const ANIM_COMMANDS = [
   animCmd("dvd", "Makes a media of yours bounce around the screen like the DVD logo, nostalgic.", [att("attachment", "The picture, gif or video to bounce around"), speedOpt,
@@ -437,8 +462,8 @@ export const ANIM_COMMANDS = [
     secs("zoomtime", "Seconds the lunge takes (default 0.25)", 0.05), { type: 10, name: "zoomsize", description: "How big it gets, as a multiplier (default 1)", min_value: 0.5, max_value: 4 },
     { type: 11, name: "sound", description: "A sound to send along with it (optional)" }]),
   animCmd("loophole", "Makes a media of yours zoom in forever, dizzying.", [att("attachment", "The picture, gif or video to fall into"), speedOpt]),
-  animCmd("morph", "Morphs the first media into the second, unsettling.", morphOptions),
-  animCmd("transform", "Morphs the first media into the second, unsettling.", morphOptions),
+  animCmd("morph", "Rearranges the pixels of the first media into the second, unsettling.", morphOptions),
+  animCmd("transform", "Rearranges the pixels of the first media into the second, unsettling.", morphOptions),
   animCmd("circle", "Makes a media of yours move around in a circle, simple.", [att("attachment", "The picture, gif or video to send around"),
     px("width", "How wide the circle is, in pixels"), px("height", "How tall the circle is, in pixels"), speedOpt]),
   animCmd("blob", "Makes a media of yours squishy like a blob, gross.", blobOptions),
@@ -466,6 +491,7 @@ async function jumpscareMp4(env, file, options, sound) {
 export async function sendAnimation(i, env) {
   const hook = `https://discord.com/api/v10/webhooks/${i.application_id}/${i.token}/messages/@original`;
   try {
+    await Promise.race([(async () => {
     const name = ALIAS[i.data.name] || i.data.name, options = Object.fromEntries((i.data.options || []).map(o => [o.name, o.value]));
     const files = i.data.resolved.attachments;
     let gif;
@@ -505,6 +531,7 @@ export async function sendAnimation(i, env) {
     }
     const sent = await fetch(hook, { method: "PATCH", body: withFiles({}, uploads) });
     if (!sent.ok) throw new Error(`upload ${sent.status}`);
+    })(), new Promise((_, no) => setTimeout(() => no(nope("That took too long. Try a smaller picture.")), 45000))]);
   } catch (e) {
     console.log(e.stack);
     await fetch(hook, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: e.asked ? e.message : oops(LINE_MUTE, 8) }) });
