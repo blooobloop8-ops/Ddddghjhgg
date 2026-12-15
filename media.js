@@ -1,4 +1,5 @@
 import { LINE_MUTE, MEDIA, oops, withFiles } from "./shared.js";
+import { loadMotionSource, makePalette, writeGif } from "./anim.js";
 // ---- broadcast images ----
 const W = 480, H = 360, CLEAR = 1;
 let ICON, FONT, ADV, FADE, OVER, BIG, SMALL, SPEECH, COMIC40, CADV40;
@@ -235,7 +236,8 @@ export async function sendQuote(i, env) {
 }
 
 // ---- speechbox ----
-async function speechImage(message, picture) {
+// the bubble with its text, plus where a picture of the given size goes (picture only needs .w and .h here)
+async function speechBase(message, picture) {
   const [base, font] = await Promise.all([unpack(SPEECH), unpack(COMIC40)]);
   const w = 616, h = 423, row = w * 3 + 1, raw = new Uint8Array(row * h);
   const paint = (x, y, r, g, b, a) => {
@@ -300,30 +302,95 @@ async function speechImage(message, picture) {
     }
   });
 
-  if (picture) {
-    const left = CX - (pw >> 1), from = top + textHeight + (text ? 8 : 0);
-    for (let y = 0; y < ph; y++)
-      for (let x = 0; x < pw; x++) {
-        const [r, g, b, a] = picture.get(Math.floor(x / scale), Math.floor(y / scale));
-        paint(left + x, from + y, r, g, b, a / 255);
-      }
-  }
+  const place = picture ? { left: CX - (pw >> 1), top: top + textHeight + (text ? 8 : 0), pw, ph, scale } : null;
+  return { w, h, row, raw, paint, place };
+}
+const pngBlob = async (w, h, raw) => {
   const head = new Uint8Array([0, 0, w >> 8, w & 255, 0, 0, h >> 8, h & 255, 8, 2, 0, 0, 0]);
   return new Blob([
     new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head),
     chunk("IDAT", await pipe(raw, new CompressionStream("deflate"))), chunk("IEND", new Uint8Array(0))
   ], { type: "image/png" });
+};
+
+// still pictures: one png
+async function speechImage(message, picture) {
+  const { w, h, raw, paint, place } = await speechBase(message, picture);
+  if (place) {
+    const { left, top, pw, ph, scale } = place;
+    for (let y = 0; y < ph; y++)
+      for (let x = 0; x < pw; x++) {
+        const [r, g, b, a] = picture.get(Math.floor(x / scale), Math.floor(y / scale));
+        paint(left + x, top + y, r, g, b, a / 255);
+      }
+  }
+  return pngBlob(w, h, raw);
+}
+
+// gifs and videos: one gif. the bubble is drawn once; after the first full frame only the picture's rectangle is sent again
+const SPEECH_GIF_LIMIT = 8e6;
+async function speechGif(message, motion) {
+  const { w, h, row, raw, place } = await speechBase(message, motion);
+  const { left, top, pw, ph, scale } = place;
+  const bg = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const o = y * row + 1 + x * 3, i = (y * w + x) * 4;
+      bg[i] = raw[o]; bg[i + 1] = raw[o + 1]; bg[i + 2] = raw[o + 2]; bg[i + 3] = 255;
+    }
+  // each frame's picture, already blended over the bubble (same nearest-pixel scaling as the png)
+  const patches = motion.frames.map(f => {
+    const rgba = new Uint8Array(pw * ph * 4);
+    for (let y = 0; y < ph; y++) {
+      const sy = Math.min(motion.h - 1, Math.floor(y / scale));
+      for (let x = 0; x < pw; x++) {
+        const sx = Math.min(motion.w - 1, Math.floor(x / scale)), si = (sy * motion.w + sx) * 4;
+        const a = f.rgba[si + 3] / 255, bo = (top + y) * row + 1 + (left + x) * 3, o = (y * pw + x) * 4;
+        for (let c = 0; c < 3; c++) rgba[o + c] = f.rgba[si + c] * a + raw[bo + c] * (1 - a);
+        rgba[o + 3] = 255;
+      }
+    }
+    return rgba;
+  });
+  const pal = makePalette([{ rgba: bg }, ...patches.map(rgba => ({ rgba }))]);
+  const index = rgba => {
+    const out = new Uint8Array(rgba.length / 4);
+    for (let i = 0; i < out.length; i++) out[i] = pal.lut[pal.key(rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2])];
+    return out;
+  };
+  const still = index(bg), data = patches.map(index);
+  // too big for Discord? keep every 2nd, then every 4th frame (and hold each one longer)
+  for (let step = 1; ; step *= 2) {
+    const frames = [];
+    for (let n = 0; n < data.length; n += step) {
+      let delay = 0;
+      for (let k = n; k < Math.min(data.length, n + step); k++) delay += motion.frames[k].delay;
+      const delayCs = Math.max(2, Math.round(delay / 10));
+      if (n === 0) {
+        const full = still.slice();
+        for (let y = 0; y < ph; y++) full.set(data[0].subarray(y * pw, (y + 1) * pw), (top + y) * w + left);
+        frames.push({ x: 0, y: 0, w, h, data: full, delay: delayCs, keep: true });
+      } else frames.push({ x: left, y: top, w: pw, h: ph, data: data[n], delay: delayCs, keep: true });
+    }
+    const gif = writeGif(w, h, pal.table, frames, 10);
+    if (gif.size <= SPEECH_GIF_LIMIT || step >= 4 || data.length < 4) return gif;
+  }
 }
 
 export async function sendSpeech(i, env) {
   const hook = `https://discord.com/api/v10/webhooks/${i.application_id}/${i.token}/messages/@original`;
   try {
     const options = Object.fromEntries((i.data.options || []).map(o => [o.name, o.value]));
-    let picture = null;
+    let picture = null, motion = null;
     if (options.attachment) {
       const file = i.data.resolved.attachments[options.attachment];
       if (!file.width) throw new Error("not a picture");
-      // Discord's media proxy converts JPG, WEBP and GIF to a small PNG
+      const type = String(file.content_type || "");
+      if (type === "image/gif" || type.startsWith("video/")) {
+        // gifs and videos: every frame (a video becomes a short gif), sent back as a gif
+        motion = await loadMotionSource(file, env, 256);
+      } else {
+      // Discord's media proxy converts JPG and WEBP to a small PNG
       const scale = Math.min(1, 256 / Math.max(file.width, file.height));
       const url = new URL(file.proxy_url);
       url.searchParams.set("format", "png");
@@ -334,8 +401,7 @@ export async function sendSpeech(i, env) {
       if (file.content_type === "image/png" && file.width * file.height <= 2.5e6 && file.size <= 6e6) sources.push(file.url); // the untouched original only if small
       // backup converter: images.weserv.nl, a free service run by someone else
       sources.push("https://images.weserv.nl/?" + new URLSearchParams(
-        // videos: convert Discord's thumbnail of the video, since weserv cannot open video files
-        { url: String(file.content_type).startsWith("video/") ? url.toString() : file.url, output: "png", w: "256", h: "256", fit: "inside", we: "" }));
+        { url: file.url, output: "png", w: "256", h: "256", fit: "inside", we: "" }));
       let problem;
       for (const source of sources) {
         try {
@@ -347,10 +413,13 @@ export async function sendSpeech(i, env) {
         } catch (e) { problem = e; }
       }
       if (!picture) throw problem;
+      }
     }
     await loadAssets(env);
-    const image = await speechImage(options.text || "", picture);
-    const sent = await fetch(hook, { method: "PATCH", body: withFiles({}, [[image, "speechbox.png"]]) });
+    const [image, name] = motion
+      ? [await speechGif(options.text || "", motion), "speechbox.gif"]
+      : [await speechImage(options.text || "", picture), "speechbox.png"];
+    const sent = await fetch(hook, { method: "PATCH", body: withFiles({}, [[image, name]]) });
     if (!sent.ok) throw new Error(`upload ${sent.status}`);
   } catch (e) {
     console.log(e.stack);

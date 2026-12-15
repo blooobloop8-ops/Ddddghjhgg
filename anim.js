@@ -182,7 +182,7 @@ function writeGif(ow, oh, table, frames, delay, loop = true) {
   parts.push(new Uint8Array([...[..."GIF89a"].map(c => c.charCodeAt(0)), ...u16(ow), ...u16(oh), 0xf7, 0, 0]), table);
   if (loop) parts.push(new Uint8Array([0x21, 0xff, 11, ...[..."NETSCAPE2.0"].map(c => c.charCodeAt(0)), 3, 1, 0, 0, 0]));
   for (const f of frames) {
-    parts.push(new Uint8Array([0x21, 0xf9, 4, 9, ...u16(delay), 0, 0, 0x2c, ...u16(f.x), ...u16(f.y), ...u16(f.w), ...u16(f.h), 0]));
+    parts.push(new Uint8Array([0x21, 0xf9, 4, f.keep ? 5 : 9, ...u16(f.delay ?? delay), 0, 0, 0x2c, ...u16(f.x), ...u16(f.y), ...u16(f.w), ...u16(f.h), 0]));
     const data = lzwEncode(f.data, f.w), blocks = [8];
     for (let o = 0; o < data.length; o += 255) { const part = data.subarray(o, o + 255); blocks.push(part.length, ...part); }
     blocks.push(0);
@@ -347,8 +347,8 @@ function renderAnim(prep, name, o, k = 1) {
 }
 
 // gets the first frame of anything (png, jpg, webp, video thumbnail) as one RGBA picture, same route /speechbox uses
-async function stillPicture(file) {
-  const scale = Math.min(1, ANIM_MAX / Math.max(file.width, file.height));
+async function stillPicture(file, max = ANIM_MAX) {
+  const scale = Math.min(1, max / Math.max(file.width, file.height));
   const url = new URL(file.proxy_url);
   url.searchParams.set("format", "png");
   url.searchParams.set("width", Math.max(1, Math.round(file.width * scale)));
@@ -356,7 +356,7 @@ async function stillPicture(file) {
   const sources = [url.toString()];
   if (file.content_type === "image/png" && smallEnough(file)) sources.push(file.url); // the untouched original only if it is small
   sources.push("https://images.weserv.nl/?" + new URLSearchParams(
-    { url: String(file.content_type).startsWith("video/") ? url.toString() : file.url, output: "png", w: String(ANIM_MAX), h: String(ANIM_MAX), fit: "inside", we: "" }));
+    { url: String(file.content_type).startsWith("video/") ? url.toString() : file.url, output: "png", w: String(max), h: String(max), fit: "inside", we: "" }));
   let problem;
   for (const source of sources) {
     try {
@@ -369,27 +369,54 @@ async function stillPicture(file) {
   }
   throw problem;
 }
+// every frame of a gif, shrunk to fit `max`. null if it could not be read (the caller then falls back to a still)
+async function gifFrames(file, max) {
+  const scale = Math.min(1, max / Math.max(file.width, file.height));
+  const url = new URL(file.proxy_url);
+  url.searchParams.set("width", Math.max(1, Math.round(file.width * scale)));
+  url.searchParams.set("height", Math.max(1, Math.round(file.height * scale)));
+  // the resized copy first (smaller, keeps the animation), then the original file
+  for (const source of smallEnough(file) ? [url.toString(), file.url] : [url.toString()]) {
+    try {
+      const r = await grab(source);
+      if (!r.ok) throw new Error(`download ${r.status}`);
+      const buf = await r.arrayBuffer();
+      if (buf.byteLength > 12e6) throw new Error("gif download too big");
+      return readGif(buf, max);
+    } catch (e) { console.log(e.stack); }
+  }
+  return null;
+}
 async function loadAnimSource(file) {
   const type = String(file.content_type || "");
   if (!file.width || !(type.startsWith("image/") || type.startsWith("video/")))
     throw nope("I can only animate pictures, gifs and videos. Feed me one of those.");
   if (type === "image/gif") {
-    const scale = Math.min(1, ANIM_MAX / Math.max(file.width, file.height));
-    const url = new URL(file.proxy_url);
-    url.searchParams.set("width", Math.max(1, Math.round(file.width * scale)));
-    url.searchParams.set("height", Math.max(1, Math.round(file.height * scale)));
-    // the resized copy first (smaller, keeps the animation), then the original file
-    for (const source of smallEnough(file) ? [url.toString(), file.url] : [url.toString()]) {
-      try {
-        const r = await grab(source);
-        if (!r.ok) throw new Error(`download ${r.status}`);
-        const buf = await r.arrayBuffer();
-        if (buf.byteLength > 12e6) throw new Error("gif download too big");
-        return readGif(buf, ANIM_MAX);
-      } catch (e) { console.log(e.stack); }
-    }
+    const gif = await gifFrames(file, ANIM_MAX);
+    if (gif) return gif;
   }
   return stillPicture(file); // videos animate their thumbnail
+}
+
+// a video as a short gif (first 5 seconds), made by the ffmpeg service in mp4-service/. null if it isn't set up or fails
+async function videoFrames(file, env, max) {
+  if (!env?.MP4_URL) return null;
+  try {
+    const r = await fetch(env.MP4_URL.replace(/\/$/, "") + "/gif", { method: "POST",
+      headers: { "Content-Type": "application/json", ...(env.MP4_SECRET ? { Authorization: `Bearer ${env.MP4_SECRET}` } : {}) },
+      body: JSON.stringify({ video: file.url, size: max }), signal: AbortSignal.timeout(25000) });
+    if (!r.ok) throw new Error(`mp4 service ${r.status}: ${(await r.text()).slice(0, 200)}`);
+    const buf = await r.arrayBuffer();
+    if (buf.byteLength > 12e6) throw new Error("converted gif too big");
+    return readGif(buf, max);
+  } catch (e) { console.log(e.stack); return null; }
+}
+// frames for the speechbox: a gif keeps all its frames, a video becomes a short gif, and if that isn't possible
+// a video falls back to its thumbnail (one frame)
+export async function loadMotionSource(file, env, max = 256) {
+  const type = String(file.content_type || "");
+  const found = type === "image/gif" ? await gifFrames(file, max) : type.startsWith("video/") ? await videoFrames(file, env, max) : null;
+  return found || stillPicture(file, max);
 }
 
 // morph: every pixel of the first picture travels to a place in the second one. pixels are matched by brightness,
@@ -446,7 +473,7 @@ function renderMorph(a, b, o, k) {
   return writeGif(W, H, prep.pal.table, prep.idx.map(data => ({ x: 0, y: 0, w: W, h: H, data })), 4);
 }
 
-export { readGif, prepareAnim, renderAnim, renderMorph };
+export { readGif, prepareAnim, renderAnim, renderMorph, makePalette, writeGif };
 
 const att = (name, description) => ({ type: 11, name, description, required: true });
 const speedOpt = { type: 4, name: "speed", description: "How fast it goes, 1 to 10 (default 5)", min_value: 1, max_value: 10 };
