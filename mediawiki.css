@@ -1,0 +1,693 @@
+/*= Imports =*/
+@import "/load.php?mode=articles&articles=u:dev:MediaWiki:FusionButtonSet.css&only=styles";
+@import "/load.php?mode=articles&articles=u:dev:MediaWiki:StylizedTabs.css&only=styles";
+@import "/load.php?mode=articles&articles=u:dev:MediaWiki:StylizedDiff.css&only=styles";
+@import "/load.php?mode=articles&articles=u:dev:MediaWiki:ProgressBar.css&only=styles";
+@import "/load.php?mode=articles&articles=u:dev:MediaWiki:Heimu.css&only=styles";
+@import "/load.php?mode=articles&articles=u:dev:MediaWiki:BalancedSearch.css&only=styles";
+@import "/load.php?mode=articles&articles=up:dev:MediaWiki:BalancedComments.css&only=styles";
+@import "/load.php?mode=articles&articles=u:dev:MediaWiki:AjaxPoll.Modern.css&only=styles";
+@import "/load.php?mode=articles&articles=u:dev:MediaWiki:BalancedPageBottom.css&only=styles";
+
+/*Font Imports*/
+@import url('https://fonts.googleapis.com/css2?family=Tiny5&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Geo:ital@0;1&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Akaya+Telivigala&family=Averia+Libre:wght@300&family=IM+Fell+English+SC&family=Kavivanar&family=Libre+Exo+Barcode+128+Text&family=Lobster&family=Special+Elite&family=Mate+SC&family=Pacifico&family=Qahiri&family=Caveat&family=Comfortaa:wght@300&family=Tangerine:wght@700&family=Gugi&family=GFS+Didot&family=Island+Moments&family=Libre+Baskerville&family=Quintessential&family=PT+Mono&family=Fleur+De+Leah&family=Nunito:wght@300&family=Rubik+Glitch&family=Open+Sans&family=Playfair+Display&family=Prata&family=Jost:wght@300&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Kode+Mono:wght@400..700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Comic+Neue:ital,wght@0,300;0,400;0,700;1,300;1,400;1,700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Archivo+Black&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Caveat+Brush&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Pacifico&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Oswald:wght@200..700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Coral+Pixels&family=Jersey+10&family=Micro+5+Charted&family=Tiny5&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Limelight&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Ultra&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Nabla:EDPT,EHLT@133,13&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Freckle+Face&display=swap');
+@import url('https://fonts.cdnfonts.com/css/rangile');
+
+/* animations */
+@keyframes spin {
+  from {
+    transform: rotate(0deg); /* Start at 0 degrees rotation */
+  }
+  to {
+    transform: rotate(360deg); /* End at 360 degrees rotation, completing a full circle */
+  }
+}
+
+/* here you go. here you */
+.wds-button.user-identity-header__button {
+  font-size: 9px;
+}
+
+/* what are you doing here */
+.positionthing{
+	background-position: top right;
+}
+
+@keyframes Approaching {
+    from {
+        transform:translateY(170px);
+    }
+    to {
+        transform:translateY(0);
+    }
+}
+
+
+.scary{
+	animation:Approaching 100s 1;
+}
+
+.tesseractbox{
+	margin: 2em;
+	padding: 1em;
+	background-image: url("https://static.wikia.nocookie.net/glagglepedia/images/2/2f/447403dd6f3ffd37aebf7503eb9287c4.jpg/revision/latest?cb=20260926105553");
+	border: 0.5px solid yellow;
+	color: yellow;
+	font-family: arial;
+	margin: auto;
+	width: 700px;
+}
+
+/* test page redesign */
+.page__main{
+	border-radius:50px;
+	box-shadow:0px 0px 10px #1e2542;
+}
+
+.fake-link{
+	color:#3366CC;
+}
+.fake-link:hover{
+	color:#ff5500;
+        cursor: pointer;
+        text-decoration: underline;
+}
+
+/* thing.exe */
+.blog-listing__post{
+	box-shadow:0px 2px 10px black;
+}
+
+/* Div boxes */
+.blurbehind{
+	backdrop-filter: blur(5px);
+}
+/* Giggler Block (credit to the backrooms wiki for the base!) */
+ .giggler-block {
+    padding: 1rem;
+    box-shadow: 0 0.2rem 0.3rem #3d3d2c;
+    color:#000000;
+    margin: 0.5rem 0 0.5rem 0.25rem;
+    display: block;
+    position: relative;
+    background-color: #e6e47e;
+    border: solid 0.3rem #96955c;
+    }
+ 
+    .giggler-block::after {
+    content: "";
+    float: center;
+    border: solid 2px #0000;
+    background: url(https://static.wikia.nocookie.net/glagglepedia/images/9/92/Giggler-vector.png/revision/latest?cb=20240308202532) center/35% no-repeat;
+    opacity: 0.25;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    right: 0;
+    position: absolute;
+    z-index: 1;
+    }
+
+/* Testing canon box */
+ .canon-block {
+    padding: 1rem;
+    box-shadow: 0 0.2rem 0.3rem #3d3d2c;
+    color:#000000;
+    margin: 0.5rem 0 0.5rem 0.25rem;
+    display: block;
+    position: relative;
+    background-color: #e6e47e;
+    border: solid 0.3rem #96955c;
+    }
+ 
+.canon-block::after {
+    content: "";
+    float: left;
+    border: solid 2px #0000;
+    background: url(https://static.wikia.nocookie.net/glagglepedia/images/f/f1/Canon_image.png/revision/latest?cb=20231111140409) center/35% no-repeat;
+    opacity: 0.25;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    right: 0;
+    position: absolute;
+    z-index: 1;
+    filter: blur(6px);
+}
+
+/* Gazo Block (credit to the backrooms wiki for the base!) */
+ .gazo-block {
+    padding: 1rem;
+    box-shadow: 0 0.2rem 0.3rem #2f2d57;
+    color:#9791ff;
+    margin: 0.5rem 0 0.5rem 0.25rem;
+    display: block;
+    position: relative;
+    background-color: #292578;
+    border: solid 0.3rem #070438;
+    }
+ 
+    .gazo-block::after {
+    content: "";
+    float: center;
+    border: solid 2px #0000;
+    background: url(https://static.wikia.nocookie.net/glagglepedia/images/c/c3/Gazo-vector.png/revision/latest?cb=20231111184718) center/35% no-repeat;
+    opacity: 0.25;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    right: 0;
+    position: absolute;
+    z-index: 1;
+    }
+
+
+/*= Colored users =*/
+
+/* Critique Team */
+a[href$=":JoyousLittleCreature"],a[href$="/JoyousLittleCreature"] {
+    background: linear-gradient(to right, #d99a66, #d17c36) !important; 
+    -webkit-background-clip: text !important;
+    -webkit-text-fill-color: transparent !important;
+    font-weight: bold;
+}
+
+a[href$=":Shark-2NDSHIRT"],a[href$="/Shark-2NDSHIRT"] {
+    background: linear-gradient(to right, #d99a66, #d17c36) !important; 
+    -webkit-background-clip: text !important;
+    -webkit-text-fill-color: transparent !important;
+    font-weight: bold;
+}
+
+a[href$=":Milobusterz"],a[href$="/Milobusterz"] {
+    background: linear-gradient(to right, #d99a66, #d17c36) !important; 
+    -webkit-background-clip: text !important;
+    -webkit-text-fill-color: transparent !important;
+    font-weight: bold;
+}
+
+a[href$=":PLAYFULGOLDFISH"],a[href$="/PLAYFULGOLDFISH"] {
+    background: linear-gradient(to right, #d99a66, #d17c36) !important; 
+    -webkit-background-clip: text !important;
+    -webkit-text-fill-color: transparent !important;
+    font-weight: bold;
+}
+
+/* everyone else */
+
+a[href$=":HomieGotU1275"],a[href$="/HomieGotU1275"] {
+    background: linear-gradient(to bottom, #323866, #2f407a, #5c5ea1, #8c8cb8) !important; 
+    -webkit-background-clip: text !important;
+    -webkit-text-fill-color: transparent !important;
+    font-family: Verdana;
+    font-style: Oblique;
+   
+}
+
+img[src="https://static.wikia.nocookie.net/glagglepedia/images/e/eb/Hypothetically.png/revision/latest?cb=20251030230345"] + .wds-avatar__badge path, img[src$="https://static.wikia.nocookie.net/glagglepedia/images/e/eb/Hypothetically.png/revision/latest?cb=20251030230345"] + .wds-avatar__badge path, a[href*="HomieGotU1275"] ~ .wds-avatar__badge path { fill: #0022FF; }
+img[src="https://static.wikia.nocookie.net/glagglepedia/images/e/eb/Hypothetically.png/revision/latest?cb=20251030230345"] + .wds-avatar__badge path ~ path, img[src="https://static.wikia.nocookie.net/glagglepedia/images/e/eb/Hypothetically.png/revision/latest?cb=20251030230345"] + .wds-avatar__badge path ~ path, a[href*="HomieGotU1275"] ~ .wds-avatar__badge path ~ path { fill: #000000; }
+
+img[src="https://static.wikia.nocookie.net/glagglepedia/images/e/eb/Hypothetically.png/revision/latest?cb=20251030230345"] + .wds-avatar__badge path, img[src$="https://static.wikia.nocookie.net/glagglepedia/images/e/eb/Hypothetically.png/revision/latest?cb=20251030230345"] + .wds-avatar__badge path, a[href*="GemboGlag"] ~ .wds-avatar__badge path { fill: #000068; }
+img[src="https://static.wikia.nocookie.net/glagglepedia/images/e/eb/Hypothetically.png/revision/latest?cb=20251030230345"] + .wds-avatar__badge path ~ path, img[src="https://static.wikia.nocookie.net/glagglepedia/images/e/eb/Hypothetically.png/revision/latest?cb=20251030230345"] + .wds-avatar__badge path ~ path, a[href*="Gemboglag"] ~ .wds-avatar__badge path ~ path { fill: #FFFFFF; } 
+
+/*Lead moderator*/
+
+/*Thread moderators*/
+a[href$=":GemboGlag"],a[href$="/GemboGlag"] {
+   background: linear-gradient(to right, red, white, blue);
+    -webkit-background-clip: text;
+    -webkit-font-weight: bold;
+    -webkit-text-fill-color: transparent !important;
+   font-family:Ultra;
+}
+
+img[src="https://static.wikia.nocookie.net/glagglepedia/images/e/eb/Hypothetically.png/revision/latest?cb=20251030230345"] + .wds-avatar__badge path, img[src$="https://static.wikia.nocookie.net/glagglepedia/images/e/eb/Hypothetically.png/revision/latest?cb=20251030230345"] + .wds-avatar__badge path, a[href*="BallbusterOIA"] ~ .wds-avatar__badge path { fill: #EF8B44; }
+img[src="https://static.wikia.nocookie.net/glagglepedia/images/e/eb/Hypothetically.png/revision/latest?cb=20251030230345"] + .wds-avatar__badge path ~ path, img[src="https://static.wikia.nocookie.net/glagglepedia/images/e/eb/Hypothetically.png/revision/latest?cb=20251030230345"] + .wds-avatar__badge path ~ path, a[href*="BallbusterOIA"] ~ .wds-avatar__badge path ~ path { fill: #DF4247; }
+
+a[href$=":Programboi75"],a[href$="/Programboi75"] {
+    background: linear-gradient(to right, #fffaed, #008080 100%);
+    -webkit-background-clip: text;
+    -webkit-font-weight: bold;
+    -webkit-text-fill-color: transparent !important;
+}
+
+a[href$=":Blockedanimation"],a[href$="/Blockedanimation"] {
+    background: linear-gradient(to right, dimgray, black 100%);
+    -webkit-background-clip: text;
+    -webkit-font-weight: bold;
+    -webkit-text-fill-color: transparent !important;
+}
+
+a[href$=":Blockedanimations_school_alt"],a[href$="/Blockedanimations_school_alt"] {
+    background: linear-gradient(to right, plum, purple 100%);
+    -webkit-background-clip: text;
+    -webkit-font-weight: bold;
+    -webkit-text-fill-color: transparent !important;
+}
+
+a[href$=":Gloobtasticguy"],a[href$="/Gloobtasticguy"] {
+    background: linear-gradient(to right, palegreen, green 100%);
+    -webkit-background-clip: text;
+    -webkit-font-weight: bold;
+    -webkit-text-fill-color: transparent !important;
+}
+
+a[href$=":TheGlaaberRoman4"],a[href$="/TheGlaaberRoman4"] {
+    background: linear-gradient(to right, red, white, red 100%);
+    -webkit-background-clip: text;
+    -webkit-font-weight: bold;
+    -webkit-text-fill-color: transparent !important;
+}
+
+a[href$=":.thingamajigama."],a[href$="/.thingamajigama."] {
+    background: linear-gradient(to right, #ff5959, #fcb34c);
+    font-family:Tiny5;
+    font-weight: bold;
+    -webkit-background-clip: text;
+    -webkit-font-weight: bold;
+    -webkit-text-fill-color: transparent !important;
+}
+
+a[href$=":Wubbubunga"],a[href$="/Wubbubunga"],[href$="/53095815"] {
+    background: linear-gradient(to right, #F57B00 0%, #db5800 100%);
+    -webkit-background-clip: text;
+    -webkit-font-weight: bold;
+    -webkit-text-fill-color: transparent !important;
+    font-family:Nabla;
+    font-weight: bold;
+	text-shadow: 1px 1px 20px green;
+}
+
+a[href*="Wubbubunga"] ~ .wds-avatar__badge{
+	animation:spin;
+	animation-iteration-count:infinite;
+	animation-duration: 2.5s;
+}
+
+img[src="https://static.wikia.nocookie.net/glagglepedia/images/e/eb/Hypothetically.png/revision/latest?cb=20251030230345"] + .wds-avatar__badge path, img[src$="https://static.wikia.nocookie.net/glagglepedia/images/e/eb/Hypothetically.png/revision/latest?cb=20251030230345"] + .wds-avatar__badge path, a[href*="Wubbubunga"] ~ .wds-avatar__badge path { fill: #ffab51; }
+img[src="https://static.wikia.nocookie.net/glagglepedia/images/e/eb/Hypothetically.png/revision/latest?cb=20251030230345"] + .wds-avatar__badge path ~ path, img[src="https://static.wikia.nocookie.net/glagglepedia/images/e/eb/Hypothetically.png/revision/latest?cb=20251030230345"] + .wds-avatar__badge path ~ path, a[href*="Wubbubunga"] ~ .wds-avatar__badge path ~ path { fill: #56ac44; }
+
+/*Content moderators*/
+
+
+a[href$=":Forkforkfork2"],a[href$="/Forkforkfork2"] {
+    background: linear-gradient(to right, gray, black);
+    -webkit-background-clip: text;
+    -webkit-font-weight: bold;
+    -webkit-text-fill-color: transparent !important;
+    font-family:Comic Neue;
+}
+
+a[href$=":TheRoamer34"],a[href$="/TheRoamer34"] {
+    background: linear-gradient(to right, pink, white, purple, black, blue);
+    -webkit-background-clip: text;
+    -webkit-font-weight: bold;
+    -webkit-text-fill-color: transparent !important;
+    font-family:Comic Neue;
+}
+
+a[href$=":ItsFungrlyScrunkly"],a[href$="/ItsFungrlyScrunkly"] {
+	font-family: 'Rangile', sans-serif;
+	color: cyan;
+	text-decoration: underline;
+	text-transform: lowercase;
+}
+
+img[src="https://static.wikia.nocookie.net/glagglepedia/images/e/eb/Hypothetically.png/revision/latest?cb=20251030230345"] + .wds-avatar__badge path, img[src$="https://static.wikia.nocookie.net/glagglepedia/images/e/eb/Hypothetically.png/revision/latest?cb=20251030230345"] + .wds-avatar__badge path, a[href*="ItsFungrlyScrunkly"] ~ .wds-avatar__badge path { fill: cyan; }
+img[src="https://static.wikia.nocookie.net/glagglepedia/images/e/eb/Hypothetically.png/revision/latest?cb=20251030230345"] + .wds-avatar__badge path ~ path, img[src="https://static.wikia.nocookie.net/glagglepedia/images/e/eb/Hypothetically.png/revision/latest?cb=20251030230345"] + .wds-avatar__badge path ~ path, a[href*="ItsFungrlyScrunkly"] ~ .wds-avatar__badge path ~ path { fill: white; }
+
+/*Categories/Template Design*/
+
+a[href$=":Category:Pages_needing_additional_citations"],a[href$="/Category:Pages_needing_additional_citations"] {
+    background: linear-gradient(to bottom, #946F9F 0%, #5C52BB 100%) no-repeat;
+    -webkit-background-clip: text;
+    -webkit-font-weight: bold;
+    -webkit-text-fill-color: transparent !important;
+}
+
+a[href$=":Category:Large_Pages"],a[href$="/Category:Large_Pages"] {
+    background: linear-gradient(to bottom, #45d6e5 0%, #0788ac 100%) no-repeat;
+    -webkit-background-clip: text;
+    -webkit-font-weight: bold;
+    -webkit-text-fill-color: transparent !important;
+}
+
+a[href$=":Category:Very_Very_Large_Pages"],a[href$="/Category:Very_Very_Large_Pages"] {
+    background: linear-gradient(to bottom, #044685 0%, #1479b8 100%) no-repeat;
+    -webkit-background-clip: text;
+    -webkit-font-weight: bold;
+    -webkit-text-fill-color: transparent !important;
+}
+
+a[href$=":Category:Stubs"],a[href$="/Category:Stubs"] {
+    background: linear-gradient(to bottom, #FE8C14 0%, #A04A0D 100%) no-repeat;
+    -webkit-background-clip: text;
+    -webkit-font-weight: bold;
+    -webkit-text-fill-color: transparent !important;
+}
+
+a[href$=":Category:Disturbing"],a[href$="/Category:Disturbing"] {
+    background: linear-gradient(to bottom, #0000FF 0%, #0802A5 100%) no-repeat;
+    -webkit-background-clip: text;
+    -webkit-font-weight: bold;
+    -webkit-text-fill-color: transparent !important;
+}
+
+a[href$=":Category:Collabs"],a[href$="/Category:Collabs"] {
+    background: linear-gradient(to bottom, #16d342 0%, #c4ff0e 100%) no-repeat;
+    -webkit-background-clip: text;
+    -webkit-font-weight: bold;
+    -webkit-text-fill-color: transparent !important;
+}
+
+a[href$=":Category:Featured"],a[href$="/Category:Featured"] {
+    background: linear-gradient(to bottom, #8c8c8c 0%, #ffffff 100%) no-repeat;
+    -webkit-background-clip: text;
+    -webkit-font-weight: bold;
+    -webkit-text-fill-color: transparent !important;
+}
+
+a[href$=":Category:Meta_pages"],a[href$="/Category:Meta_pages"] {
+    background: linear-gradient(to bottom, #EE9F63 0%, #B3532B 100%) no-repeat;
+    -webkit-background-clip: text;
+    -webkit-font-weight: bold;
+    -webkit-text-fill-color: transparent !important;
+}
+
+a[href$=":Category:Abandoned"],a[href$="/Category:Abandoned"] {
+    background: linear-gradient(to bottom, #746283 0%, #511992 100%) no-repeat;
+    -webkit-background-clip: text;
+    -webkit-font-weight: bold;
+    -webkit-text-fill-color: transparent !important;
+}
+
+a[href$=":Category:Candidates_for_deletion"],a[href$="/Category:Candidates_for_deletion"] {
+    background: linear-gradient(to bottom, #8a0000 0%, #e60000 100%) no-repeat;
+    -webkit-background-clip: text;
+    -webkit-font-weight: bold;
+    -webkit-text-fill-color: transparent !important;
+}
+
+a[href$=":Category:Joke_Pages"],a[href$="/Category:Joke_Pages"] {
+    background: linear-gradient(to bottom, #A03232 0%, #F4C3B0 100%) no-repeat;
+    -webkit-background-clip: text;
+    -webkit-font-weight: bold;
+    -webkit-text-fill-color: transparent !important;
+}
+
+a[href$=":Category:First_Page"],a[href$="/Category:First_Page"] {
+    background: linear-gradient(to bottom, #00ff9d 0%, #a1ffdb 100%) no-repeat;
+    -webkit-background-clip: text;
+    -webkit-font-weight: bold;
+    -webkit-text-fill-color: transparent !important;
+}
+
+a[href$=":Category:Scheduled_for_overhaul"],a[href$="/Category:Scheduled_for_overhaul"] {
+    background: linear-gradient(to bottom, #d400ff 0%, #660085 100%) no-repeat;
+    -webkit-background-clip: text;
+    -webkit-font-weight: bold;
+    -webkit-text-fill-color: transparent !important;
+}
+
+a[href$=":Hall_of_Glee"],a[href$="/Hall_of_Glee"] {
+    background: linear-gradient(to bottom, #bebfa1 0%, #9a9c65 100%) no-repeat;
+    -webkit-background-clip: text;
+    -webkit-font-weight: bold;
+    -webkit-text-fill-color: transparent !important;
+}
+
+a[href$=":Category:Work_in_Progresses"],a[href$="/Category:Work_in_Progresses"] {
+    background: linear-gradient(to bottom, #6a73cb 0%, #063970 100%) no-repeat;
+    -webkit-background-clip: text;
+    -webkit-font-weight: bold;
+    -webkit-text-fill-color: transparent !important;
+}
+
+a[href$=":Category:Very_Large_Pages"],a[href$="/Category:Very_Large_Pages"] {
+    background: linear-gradient(to bottom, #FF9696 0%, #FF6161 100%) no-repeat;
+    -webkit-background-clip: text;
+    -webkit-font-weight: bold;
+    -webkit-text-fill-color: transparent !important;
+}
+
+a[href$=":Category:Non-canon"],a[href$="/Category:Non-canon"] {
+    background: linear-gradient(to bottom, #A1C5FF 0%, #7693F0 100%) no-repeat;
+    -webkit-background-clip: text;
+    -webkit-font-weight: bold;
+    -webkit-text-fill-color: transparent !important;
+}
+
+a[href$=":Category:Fanon"],a[href$="/Category:Fanon"] {
+    background: linear-gradient(to bottom, #808080 0%, #bdbdbd 100%) no-repeat;
+    -webkit-background-clip: text;
+    -webkit-font-weight: bold;
+    -webkit-text-fill-color: transparent !important;
+}
+
+a[href$=":Category:Canon"],a[href$="/Category:Canon"] {
+    background: linear-gradient(to bottom, #bd8502 0%, #f3b72c 100%) no-repeat;
+    -webkit-background-clip: text;
+    -webkit-font-weight: bold;
+    -webkit-text-fill-color: transparent !important;
+}
+
+a[href$=":Category:Semi-Canon"],a[href$="/Category:Semi-Canon"] {
+    background: linear-gradient(to bottom, #005c39 0%, #008a67 100%) no-repeat;
+    -webkit-background-clip: text;
+    -webkit-font-weight: bold;
+    -webkit-text-fill-color: transparent !important;
+}
+
+/* Hover Image (needed for HOG redesign) */
+/* Code 100% made by Fungrly Scrunkly */
+.hoverimage{
+	width:124px;
+	height:auto;
+	float: left;
+	overflow:hidden;
+}
+
+.hoverimage:hover{
+	width:140px;
+	height:auto;
+	animation:1s hoverimagehover;
+}
+
+.hoverimage:not(:hover){
+	width:124px;
+	height:auto;
+	animation:1s hoverimageunhover;
+}
+
+@keyframes hoverimagehover{
+	0% {width:124px; height:auto;}
+	50% {width:140px; height:auto;}
+}
+
+@keyframes hoverimageunhover{
+	0% {width:140px; height:auto;}
+	50% {width:124px; height:auto;}
+}
+
+/* Hovertext (not needed for anything yet, just useful in the longrun. also do note it's kinda big)*/
+
+.hovertext{
+  letter-spacing: 0px;
+  font-size:190%;
+}
+ 
+.hovertext:hover{
+  font-size:210%;
+  letter-spacing: 2px;
+  animation: hovertexthover 1s;
+  animation-iteration-count: 1;
+}
+ 
+.hovertext:not(:hover){
+  font-size:190%;
+  animation: hovertextunhover 1s;
+  animation-iteration-count: 1;
+  letter-spacing: 0px;
+}
+ 
+@keyframes hovertexthover{
+  0% {font-size:190%; letter-spacing: 0px;}
+  50% {font-size:210%; letter-spacing: 2px;}
+}
+ 
+@keyframes hovertextunhover{
+  0% {font-size:210%; letter-spacing: 2px;}
+  50% {font-size:190%;  letter-spacing: 0px;}
+}
+
+
+/* Disabling stuff that isn't needed */
+/* Disables the "Click on one of these titles to start writing!" due to a bunch of bad pages being made filling these redlinks */
+.create-page-dialog__proposals{
+	display:none;
+}
+
+/* Disables that pencil thing because of community request */
+.mw-editsection-visualeditor{
+	display:none;
+}
+
+.WikiaMainContent a.new, .WikiaMainContent a.new:visited, #quickbar a.new {
+  color: #8CD5FF; /* << your colour goes there. */
+}
+
+.pacifico-font {
+    font-family: 'Pacifico', cursive;
+}
+
+
+/* Scrolling Headers: For new pages use [[Template:Headerbox]] */
+.headerbox {
+	color:rgba(var(--theme-page-text-color--rgb),0.7);
+	padding:1rem 0;
+    float:none;
+    width:auto;
+    margin:auto;
+    border-radius:1rem 1rem 0 0;
+}
+
+@keyframes scrollers {
+0% {margin-left: 0px;}
+100% {margin-left: -350px;}
+}
+
+.scrolling { width: 100%; overflow-x: hidden; position: relative; border-radius:1rem 1rem 0 0;}
+.scrolly { display: flex; animation: scrollers linear 30s infinite;}
+.scrolly img, .scrolly div {width: 350px; height: 190px;}
+.scrolly p { width: 350px; height: 190px;}
+
+.scrolling .headerbox { 
+	display: flex; 
+	align-items: center; 
+	justify-content: center; 
+	position: absolute; 
+	top: 0; left: 0; 
+	width: 100%; 
+    height: 190px;	
+}
+
+/* Background */
+img.backgroundplate { 
+	position: fixed; 
+	top: 0; left: 0; 
+	width: 100%; height: 100%;
+	object-fit: cover;
+	z-index: -2;
+}
+
+
+.theme-fandomdesktop-light .headerbox {
+	color:#fbe7b5;
+	text-shadow: 0 0 1pt rgb(251, 231, 181);
+	padding:1rem 0;
+    float:none;
+    width:auto;
+    margin:auto;
+    border-radius:1rem 1rem 0 0;
+}
+
+.scrollheader2 {
+	background: url(https://static.wikia.nocookie.net/glagglepedia/images/1/12/GM_SC2.png/revision/latest?cb=20230705071346);
+    animation: slide2 120s linear infinite;
+    background-size: 800px;
+    background-repeat: repeat;
+    width:calc(100% - 72px);
+    min-height: 150px;
+    border-radius:1rem 1rem 0 0;
+    position:absolute;
+    -webkit-mask-image: linear-gradient(to bottom, black, transparent);
+    mask-image: linear-gradient(to bottom, black, transparent);
+}
+
+.scrollheader3 {
+	background: url(https://static.wikia.nocookie.net/backrooms/images/3/30/Headerforbrmike.png/revision/latest?cb=20220413002114);
+    animation: slide2 120s linear infinite;
+    background-size: 1000px;
+    background-repeat: repeat;
+    width:calc(100% - 72px);
+    min-height: 150px;
+    border-radius:1rem 1rem 0 0;
+    position:absolute;
+    -webkit-mask-image: linear-gradient(to bottom, black, transparent);
+    mask-image: linear-gradient(to bottom, black, transparent);
+}
+
+.scrollheader4 {
+	background: url(https://static.wikia.nocookie.net/backrooms/images/8/82/The_City_Header.jpeg/revision/latest?cb=20220622211018);
+    animation: slide2 120s linear infinite;
+    background-size: 1214px;
+    background-repeat: repeat;
+    width:calc(100% - 72px);
+    min-height: 150px;
+    border-radius:1rem 1rem 0 0;
+    position:absolute;
+    -webkit-mask-image: linear-gradient(to bottom, black, transparent);
+    mask-image: linear-gradient(to bottom, black, transparent);
+}
+
+@keyframes slide2 {
+  0% {
+    background-position: 120px bottom;
+  }
+  100% {
+    background-position: -500px bottom;
+  }
+}
+
+/* fun */
+.funbackground{
+	background:#123330;
+	font-size:20px;
+	text-align:center;
+	color:#fcffff;
+	font-family:Jost;
+	padding:10px;
+	animation: yahoo 2s;
+}
+
+@keyframes yahoo {
+  0% {
+    background-position: 120px bottom;
+  }
+  100% {
+    background-position: -120px bottom;
+  }
+}
+
+
+/* glagglecord theme */
+.discord-widget.new-branding .widget-header {
+  background-color: yellow;
+}
+
+.widget-logo {
+  filter: invert();
+}
+
+.widget-header-count {
+  color: black;
+}
+
+/*= Jaramey PI Stuff (Do Not Touch) =*/
+
+.page-User_Jarameeeeeeeeey_The_Vault .portable-infobox :is(.pi-title,.pi-caption) {
+  color: black;
+}
