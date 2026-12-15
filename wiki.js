@@ -85,11 +85,11 @@ async function lookup(env, input, file) {
 // state: y = how far down (in page pixels at the current zoom), z = index in ZOOMS, m = "light" | "dark", s = screen key
 // zoom works by making the browser window narrower and the pixel density higher, so the picture stays the same size but bigger and still sharp
 const frame = st => { const sc = SCREENS[st.s], z = ZOOMS[st.z]; return { vw: Math.round(sc.w / z), vh: Math.round(sc.h / z), dsf: sc.dsf * z, sc }; };
-async function browser(env, path, body, tries = 2) {
+async function browser(env, path, body, tries = 1, timeout = 18000) {
   let res;
   for (let n = 0; n < tries; n++) {
     res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${env.CF_ACCOUNT_ID}/browser-rendering/${path}`, {
-      method: "POST", headers: { Authorization: `Bearer ${env.CF_API_TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(40000) });
+      method: "POST", headers: { Authorization: `Bearer ${env.CF_API_TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeout) });
     if (res.status !== 429) break;
     // rate limited: wait as long as Cloudflare says (at most 15 s), then try again
     await new Promise(r => setTimeout(r, Math.min(15, Math.max(4, parseInt(res.headers.get("retry-after")) || 8)) * 1000));
@@ -102,15 +102,18 @@ async function shoot(env, url, st) {
   target.searchParams.set("usetheme", st.m);
   target.searchParams.set("useskin", sc.mobile ? "fandommobile" : "fandomdesktop");
   const common = { url: target.toString(), viewport: { width: vw, height: vh, deviceScaleFactor: dsf, isMobile: !!sc.mobile, hasTouch: !!sc.mobile },
-    ...(sc.mobile ? { userAgent: MOBILE_UA } : {}), gotoOptions: { waitUntil: "load", timeout: 25000 }, waitForTimeout: 2000, addStyleTag: [{ content: HIDE }] };
+    ...(sc.mobile ? { userAgent: MOBILE_UA } : {}), gotoOptions: { waitUntil: "load", timeout: 12000 }, waitForTimeout: 1000, addStyleTag: [{ content: HIDE }] };
   // the picture, and (alongside it) how tall the whole page is, so scrolling can stop at the bottom
   const [shot, size] = await Promise.all([
     browser(env, "screenshot", { ...common, screenshotOptions: { type: "jpeg", quality: 85, captureBeyondViewport: true, clip: { x: 0, y: st.y, width: vw, height: vh } } }),
-    browser(env, "scrape", { ...common, elements: [{ selector: "body" }] }, 1).then(async r => (r.ok ? (await r.json()).result?.[0]?.results?.[0]?.height : null)).catch(() => null)
+    browser(env, "scrape", { ...common, elements: [{ selector: "body" }] }, 1, 8000).then(async r => (r.ok ? (await r.json()).result?.[0]?.results?.[0]?.height : null)).catch(() => null)
   ]);
   if (!shot.ok || !String(shot.headers.get("content-type")).startsWith("image/")) throw new Error(`browser ${shot.status} ${(await shot.text()).slice(0, 120)}`);
   return { blob: await shot.blob(), total: Number.isFinite(size) && size > 0 ? Math.round(size) : null };
 }
+
+// discord only lets the bot work ~30s after answering, so a slow browser must never run past that: give up at 20s
+const within = (p, ms = 20000) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error("browser too slow")), ms))]);
 
 // ---- the message and its buttons ----
 // every button carries the view it leads to, so nothing has to be stored: gv:<button>:<y>:<zoom>:<mode>:<screen>
@@ -150,7 +153,7 @@ export async function sendWiki(i, env) {
     const st = { y: 0, z: 2, m: f.mode === "dark" ? "dark" : "light", s: SCREENS[f.screen] ? f.screen : "d" };
     let shot = null, total = null, code = null;
     if (env.CF_ACCOUNT_ID && env.CF_API_TOKEN) {
-      try { ({ blob: shot, total } = await shoot(env, found.url, st)); } catch (e) { console.log(e.stack || e); code = 10; }
+      try { ({ blob: shot, total } = await within(shoot(env, found.url, st))); } catch (e) { console.log(e.stack || e); code = 10; }
     } else code = 11;
     const payload = message(found, st, total, shot);
     if (code) payload.content = [payload.content, oops("The screenshot didn't work out, so here is what the wiki itself says.", code)].filter(Boolean).join("\n");
@@ -188,7 +191,7 @@ export async function moveWiki(i, env) {
     const [, , y, z, m, s] = i.data.custom_id.split(":"), e = i.message?.embeds?.[0];
     if (!e?.url) throw nope("I lost track of which page this was. Run the command again.");
     const st = { y: +y || 0, z: ZOOMS[+z] ? +z : 2, m: m === "d" ? "dark" : "light", s: SCREENS[s] ? s : "d" };
-    const { blob, total } = await shoot(env, e.url, st);
+    const { blob, total } = await within(shoot(env, e.url, st));
     const found = { page: { title: e.title }, url: e.url, guessed: false };
     const payload = message(found, st, total, blob);
     payload.content = "";
