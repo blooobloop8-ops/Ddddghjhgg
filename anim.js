@@ -188,19 +188,20 @@ function writeGif(ow, oh, table, frames, delay) {
 }
 
 // draws the picture (palette indexes) rotated and scaled around (cx, cy); returns just the rectangle that changed
-function drawSprite(src, sw, sh, ow, oh, cx, cy, ang, scale) {
-  const cos = Math.cos(ang), sin = Math.sin(ang), hx = sw / 2 * scale, hy = sh / 2 * scale;
-  const ex = Math.abs(cos) * hx + Math.abs(sin) * hy, ey = Math.abs(sin) * hx + Math.abs(cos) * hy;
+function drawSprite(src, sw, sh, ow, oh, cx, cy, ang, sx, sy = sx) {
+  const cos = Math.cos(ang), sin = Math.sin(ang), hx = sw / 2, hy = sh / 2;
+  // rotate first, then stretch, so a squash stays flat on the screen even while spinning
+  const ex = sx * (Math.abs(cos) * hx + Math.abs(sin) * hy), ey = sy * (Math.abs(sin) * hx + Math.abs(cos) * hy);
   const x0 = Math.max(0, Math.floor(cx - ex)), x1 = Math.min(ow, Math.ceil(cx + ex));
   const y0 = Math.max(0, Math.floor(cy - ey)), y1 = Math.min(oh, Math.ceil(cy + ey));
   if (x1 <= x0 || y1 <= y0) return { x: 0, y: 0, w: 1, h: 1, data: new Uint8Array(1) };
   const rw = x1 - x0, rh = y1 - y0, data = new Uint8Array(rw * rh);
   let minX = rw, maxX = -1, minY = rh, maxY = -1;
   for (let y = 0; y < rh; y++) {
-    const dy = y0 + y + 0.5 - cy;
+    const dy = (y0 + y + 0.5 - cy) / sy;
     for (let x = 0; x < rw; x++) {
-      const dx = x0 + x + 0.5 - cx;
-      const u = Math.floor((dx * cos + dy * sin) / scale + sw / 2), v = Math.floor((-dx * sin + dy * cos) / scale + sh / 2);
+      const dx = (x0 + x + 0.5 - cx) / sx;
+      const u = Math.floor(dx * cos + dy * sin + sw / 2), v = Math.floor(-dx * sin + dy * cos + sh / 2);
       if (u < 0 || v < 0 || u >= sw || v >= sh) continue;
       const c = src[v * sw + u];
       if (!c) continue;
@@ -219,10 +220,20 @@ function drawSprite(src, sw, sh, ow, oh, cx, cy, ang, scale) {
 function animPlan(name, o, w, h) {
   const TAU = Math.PI * 2, D = Math.ceil(Math.hypot(w, h)), m = Math.pow(1.35, (o.speed ?? 5) - 5);
   if (name === "bounce") {
-    const up = Math.round(h * (o.height ?? 33) / 100), spin = !!o.spin;
-    const bw = spin ? D : Math.ceil(w), bh = spin ? D : Math.ceil(h);
-    return { ow: bw, oh: bh + up, ms: 750 / m,
-      at: u => ({ cx: bw / 2, cy: bh / 2 + up - up * Math.sin(Math.PI * u), ang: spin ? TAU * u : 0 }) };
+    // squish: it lands, squashes flat on the ground, then springs up and floats a little fatter at the top
+    const up = Math.round(h * (o.height ?? 33) / 100), spin = !!o.spin, q = (o.squish || 0) / 10, f = q ? 0.25 : 0;
+    const bh = spin ? D : Math.ceil(h), bw = Math.ceil((spin ? D : w) * (1 + 0.41 * q));
+    return { ow: bw, oh: bh + up, ms: 750 / (1 - f) / m,
+      at: u => {
+        const v = u < f ? 0 : (u - f) / (1 - f), lift = up * Math.sin(Math.PI * v);
+        let sx = 1, sy = 1;
+        if (q) {
+          const s = Math.sin(Math.PI * (u < f ? u / f : v));
+          sx = 1 + (u < f ? 0.41 : 0.13) * q * s; sy = 1 - (u < f ? 0.39 : 0.13) * q * s;
+        }
+        // the bottom edge stays planted, so the squash grows up from the ground
+        return { cx: bw / 2, cy: bh + up - bh / 2 * sy - lift, ang: spin ? TAU * v : 0, sx, sy };
+      } };
   }
   if (name === "slide") {
     const spin = !!o.spin, ow = Math.ceil(Math.max(w, h) * 3), oh = spin ? D : Math.ceil(h), half = (spin ? D : w) / 2;
@@ -268,7 +279,7 @@ function renderAnim(prep, name, o, k = 1) {
     const p = plan.at((j * reps / n) % 1), t = (j * total / n) % dur;
     let fi = 0;
     while (fi + 1 < starts.length && starts[fi + 1] <= t) fi++;
-    frames.push(drawSprite(idx[fi], sw, sh, plan.ow, plan.oh, p.cx, p.cy, p.ang || 0, k * (p.s || 1)));
+    frames.push(drawSprite(idx[fi], sw, sh, plan.ow, plan.oh, p.cx, p.cy, p.ang || 0, k * (p.sx ?? p.s ?? 1), k * (p.sy ?? p.s ?? 1)));
   }
   return writeGif(plan.ow, plan.oh, pal.table, frames, delay);
 }
