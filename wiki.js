@@ -103,12 +103,22 @@ async function shoot(env, url, st) {
   target.searchParams.set("useskin", sc.mobile ? "fandommobile" : "fandomdesktop");
   const common = { url: target.toString(), viewport: { width: vw, height: vh, deviceScaleFactor: dsf, isMobile: !!sc.mobile, hasTouch: !!sc.mobile },
     ...(sc.mobile ? { userAgent: MOBILE_UA } : {}), gotoOptions: { waitUntil: "load", timeout: 12000 }, waitForTimeout: 1000, addStyleTag: [{ content: HIDE }] };
-  // the picture, and (alongside it) how tall the whole page is, so scrolling can stop at the bottom
+  // 1st try: exact crop + page height. 2nd try: the plainest request possible (just the top of the page), in case a fancy option is what the browser choked on
+  const ok = r => r.ok && String(r.headers.get("content-type")).startsWith("image/");
   const [shot, size] = await Promise.all([
-    browser(env, "screenshot", { ...common, screenshotOptions: { type: "jpeg", quality: 85, captureBeyondViewport: true, clip: { x: 0, y: st.y, width: vw, height: vh } } }),
+    browser(env, "screenshot", { ...common, screenshotOptions: { type: "jpeg", quality: 85, captureBeyondViewport: true, clip: { x: 0, y: st.y, width: vw, height: vh } } }, 1, 10000).catch(e => e),
     browser(env, "scrape", { ...common, elements: [{ selector: "body" }] }, 1, 8000).then(async r => (r.ok ? (await r.json()).result?.[0]?.results?.[0]?.height : null)).catch(() => null)
   ]);
-  if (!shot.ok || !String(shot.headers.get("content-type")).startsWith("image/")) throw new Error(`browser ${shot.status} ${(await shot.text()).slice(0, 120)}`);
+  if (!(shot instanceof Response) || !ok(shot)) {
+    const why = shot instanceof Response ? `${shot.status} ${(await shot.text()).slice(0, 160)}` : String(shot.message || shot);
+    console.log("full screenshot failed:", why);
+    const plain = await browser(env, "screenshot", { url: target.toString(), viewport: { width: vw, height: vh, deviceScaleFactor: dsf }, screenshotOptions: { type: "jpeg", quality: 85 } }, 1, 9000).catch(e => e);
+    if (!(plain instanceof Response) || !ok(plain)) {
+      const why2 = plain instanceof Response ? `${plain.status} ${(await plain.text()).slice(0, 160)}` : String(plain.message || plain);
+      throw Object.assign(new Error(`browser: ${why} | plain: ${why2}`), { detail: why2.replace(/\s+/g, " ").slice(0, 150) });
+    }
+    return { blob: await plain.blob(), total: null };
+  }
   return { blob: await shot.blob(), total: Number.isFinite(size) && size > 0 ? Math.round(size) : null };
 }
 
@@ -151,12 +161,12 @@ export async function sendWiki(i, env) {
     const found = await lookup(env, f.name, file);
     if (file && !found.page.imageinfo?.[0]?.url) throw nope(`${found.page.title} exists, but it isn't an uploaded file.`);
     const st = { y: 0, z: 2, m: f.mode === "dark" ? "dark" : "light", s: SCREENS[f.screen] ? f.screen : "d" };
-    let shot = null, total = null, code = null;
+    let shot = null, total = null, code = null, detail = "";
     if (env.CF_ACCOUNT_ID && env.CF_API_TOKEN) {
-      try { ({ blob: shot, total } = await within(shoot(env, found.url, st))); } catch (e) { console.log(e.stack || e); code = 10; }
+      try { ({ blob: shot, total } = await within(shoot(env, found.url, st))); } catch (e) { console.log(e.stack || e); code = 10; detail = e.detail || e.message; }
     } else code = 11;
     const payload = message(found, st, total, shot);
-    if (code) payload.content = [payload.content, oops("The screenshot didn't work out, so here is what the wiki itself says.", code)].filter(Boolean).join("\n");
+    if (code) payload.content = [payload.content, oops("The screenshot didn't work out, so here is what the wiki itself says.", code) + (detail ? `\n-# ${String(detail).replace(/\s+/g, " ").slice(0, 200)}` : "")].filter(Boolean).join("\n");
     const sent = await patch(i, payload, shot ? [[shot, "preview.jpg"]] : []);
     if (!sent.ok) throw new Error(`upload ${sent.status} ${(await sent.text()).slice(0, 150)}`);
     if (file) await sendFile(i, found);

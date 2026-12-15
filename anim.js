@@ -664,6 +664,6 @@ export async function sendAnimation(i, env) {
     })(), new Promise((_, no) => setTimeout(() => no(nope("That took too long. Try a smaller picture.")), 26000))]);
   } catch (e) {
     console.log(e.stack);
-    await fetch(hook, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: e.asked ? e.message : oops(LINE_MUTE, 8) }) });
+    await fetch(hook, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: e.asked ? e.message : oops(LINE_MUTE, 8) + `\n-# ${String(e.message || e).replace(/\s+/g, " ").slice(0, 250)}` }) });
   }
 }

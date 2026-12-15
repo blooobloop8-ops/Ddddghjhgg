@@ -102,23 +102,25 @@ export const clean = s => {
 // reads the 8-bit, non-interlaced PNGs that Discord serves for avatars
 export async function readPng(buffer) {
   const b = new Uint8Array(buffer), view = new DataView(buffer), parts = [];
-  let w, h, type, palette, trans;
+  let w, h, type, palette, trans, depth;
   for (let p = 8; p < b.length;) {
     const len = view.getUint32(p), name = String.fromCharCode(...b.subarray(p + 4, p + 8));
     const data = b.subarray(p + 8, p + 8 + len);
     if (name === "IHDR") {
       w = view.getUint32(p + 8); h = view.getUint32(p + 12); type = data[9];
       if (w * h > 4e6) throw new Error("PNG too big to read here"); // the caller moves on to a shrunk copy
-      if (data[8] !== 8 || data[12]) throw new Error("unsupported PNG");
+      depth = data[8];
+      if ((depth !== 8 && !(depth === 16 && type !== 3)) || data[12]) throw new Error(`unsupported PNG (${depth}-bit${data[12] ? ", interlaced" : ""})`);
     }
     if (name === "PLTE") palette = data;
     if (name === "tRNS") trans = data;
     if (name === "IDAT") parts.push(data);
     p += len + 12;
   }
-  const n = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[type], row = w * n;
+  const ch = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[type];
+  let n = ch * (depth === 16 ? 2 : 1), row = w * n;
   const raw = await pipe(new Blob(parts), new DecompressionStream("deflate"));
-  const px = new Uint8Array(row * h);
+  let px = new Uint8Array(row * h);
   for (let y = 0; y < h; y++) {
     const filter = raw[y * (row + 1)];
     for (let x = 0; x < row; x++) {
@@ -134,6 +136,11 @@ export async function readPng(buffer) {
       }
       px[i] = raw[y * (row + 1) + 1 + x] + add;
     }
+  }
+  if (depth === 16) { // keep only the high byte of every sample
+    const small = new Uint8Array(w * h * ch);
+    for (let q = 0; q < small.length; q++) small[q] = px[q * 2];
+    px = small; n = ch; row = w * ch;
   }
   const rgba = () => { // the whole picture as RGBA in one go (much faster than calling get() for every pixel)
     const out = new Uint8Array(w * h * 4);
