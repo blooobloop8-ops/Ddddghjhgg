@@ -135,7 +135,18 @@ export async function readPng(buffer) {
       px[i] = raw[y * (row + 1) + 1 + x] + add;
     }
   }
-  return { w, h, get(x, y) {
+  const rgba = () => { // the whole picture as RGBA in one go (much faster than calling get() for every pixel)
+    const out = new Uint8Array(w * h * 4);
+    for (let q = 0, o = 0; q < w * h; q++, o += 4) {
+      const i = q * n;
+      if (type === 6) { out[o] = px[i]; out[o + 1] = px[i + 1]; out[o + 2] = px[i + 2]; out[o + 3] = px[i + 3]; }
+      else if (type === 2) { out[o] = px[i]; out[o + 1] = px[i + 1]; out[o + 2] = px[i + 2]; out[o + 3] = 255; }
+      else if (type === 3) { out[o] = palette[px[i] * 3]; out[o + 1] = palette[px[i] * 3 + 1]; out[o + 2] = palette[px[i] * 3 + 2]; out[o + 3] = trans?.[px[i]] ?? 255; }
+      else { out[o] = out[o + 1] = out[o + 2] = px[i]; out[o + 3] = type === 4 ? px[i + 1] : 255; }
+    }
+    return out;
+  };
+  return { w, h, rgba, get(x, y) {
     const i = y * row + x * n;
     if (type === 6) return [px[i], px[i + 1], px[i + 2], px[i + 3]];
     if (type === 2) return [px[i], px[i + 1], px[i + 2], 255];

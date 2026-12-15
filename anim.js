@@ -3,6 +3,7 @@ import { LINE_MUTE, nope, oops, where, withFiles } from "./shared.js";
 // ---- animated gif commands: /bounce /slide /spin /shake /pulse /dvd /infinity /jumpscare /loophole /morph /circle /blob ----
 // no libraries: this reads gifs/pngs, then writes a transparent animated gif by hand.
 const ANIM_MAX = 480; // longest side (px) of the picture inside the gif
+const MORPH_MAX = 360; // longest side of a morph gif. it used to be 300, which looked soft
 const ANIM_LIMIT = 8e6; // biggest gif we will upload, in bytes
 const PIXEL_LIMIT = 2.5e6; // an original bigger than this (width x height) is never downloaded whole, only shrunk copies of it
 const smallEnough = f => (f.width || 0) * (f.height || 0) <= PIXEL_LIMIT && (f.size || 0) <= 6e6;
@@ -20,9 +21,11 @@ function readGif(buffer, maxDim) {
   const k = Math.min(1, maxDim / Math.max(W, H));
   const w = Math.max(1, Math.round(W * k)), h = Math.max(1, Math.round(H * k));
   const canvas = new Uint8Array(W * H * 4), frames = [];
+  // every frame costs about W x H of work, so the bigger the gif, the fewer frames we keep. this stops a huge gif from running the bot out of time
+  const maxFrames = Math.max(8, Math.min(60, Math.floor(30e6 / (W * H))));
   let gce = null, prev = null, saved = null;
   const skip = () => { while (p < b.length && b[p]) p += b[p] + 1; p++; };
-  while (p < b.length && frames.length < 60) {
+  while (p < b.length && frames.length < maxFrames) {
     const t = b[p++];
     if (t === 0x3b) break;
     if (t === 0x21) {
@@ -361,12 +364,12 @@ function prepareAnim(src) {
   src.frames.forEach(f => { starts.push(dur); dur += f.delay; });
   return { sw: src.w, sh: src.h, pal, idx, rgba: src.frames.map(f => f.rgba), starts, dur };
 }
-function renderAnim(prep, name, o, k = 1) {
+function renderAnim(prep, name, o, k = 1, lite = false) {
   const { sw, sh, idx, rgba, starts, dur, pal } = prep, plan = animPlan(name, o, sw * k, sh * k);
   const ms = Math.max(250, plan.ms);
   // an animated source plays through while the effect repeats, so a gif keeps moving
   const reps = plan.once ? 1 : idx.length > 1 ? Math.max(1, Math.min(Math.round(dur / ms), Math.floor(3500 / ms))) : 1;
-  const total = ms * reps, n = Math.max(6, Math.min(plan.maxN ?? 70, Math.round(total / 40)));
+  const total = ms * reps, n = Math.max(6, Math.min(plan.maxN ?? 70, Math.round(total / (lite ? 80 : 40))));
   const delay = Math.max(2, Math.round(total / n / 10)), frames = [];
   for (let j = 0; j < n; j++) {
     const p = plan.at ? plan.at((j * reps / n) % 1) : {}, t = (j * total / n) % dur;
@@ -394,27 +397,33 @@ async function stillPicture(file, max = ANIM_MAX) {
     try {
       const r = await grab(source);
       if (!r.ok || !String(r.headers.get("content-type")).startsWith("image/png")) throw new Error(`download ${r.status} from ${new URL(source).hostname} (${file.content_type})`);
-      const pic = await readPng(await r.arrayBuffer()), rgba = new Uint8Array(pic.w * pic.h * 4);
-      for (let y = 0; y < pic.h; y++) for (let x = 0; x < pic.w; x++) rgba.set(pic.get(x, y), (y * pic.w + x) * 4);
-      return { w: pic.w, h: pic.h, frames: [{ rgba, delay: 100 }] };
+      const pic = await readPng(await r.arrayBuffer());
+      return { w: pic.w, h: pic.h, frames: [{ rgba: pic.rgba(), delay: 100 }] };
     } catch (e) { problem = e; }
   }
   throw problem;
 }
 // every frame of a gif, shrunk to fit `max`. null if it could not be read (the caller then falls back to a still)
 async function gifFrames(file, max) {
-  const scale = Math.min(1, max / Math.max(file.width, file.height));
-  const url = new URL(file.proxy_url);
-  url.searchParams.set("width", Math.max(1, Math.round(file.width * scale)));
-  url.searchParams.set("height", Math.max(1, Math.round(file.height * scale)));
-  // the resized copy first (smaller, keeps the animation), then the original file
-  for (const source of smallEnough(file) ? [url.toString(), file.url] : [url.toString()]) {
+  // the resized copy first (smaller, keeps the animation). if it is still too heavy, ask for a smaller one,
+  // and only then try the original (when that is small enough). a gif only turns into a still when all of that fails
+  for (const size of [max, Math.round(max * 0.75), Math.round(max * 0.55)]) {
+    const scale = Math.min(1, size / Math.max(file.width, file.height));
+    const url = new URL(file.proxy_url);
+    url.searchParams.set("width", Math.max(1, Math.round(file.width * scale)));
+    url.searchParams.set("height", Math.max(1, Math.round(file.height * scale)));
     try {
-      const r = await grab(source);
+      const r = await grab(url.toString());
       if (!r.ok) throw new Error(`download ${r.status}`);
       const buf = await r.arrayBuffer();
       if (buf.byteLength > 12e6) throw new Error("gif download too big");
       return readGif(buf, max);
+    } catch (e) { console.log(e.stack); }
+  }
+  if (smallEnough(file)) {
+    try {
+      const r = await grab(file.url);
+      if (r.ok) { const buf = await r.arrayBuffer(); if (buf.byteLength <= 12e6) return readGif(buf, max); }
     } catch (e) { console.log(e.stack); }
   }
   return null;
@@ -452,12 +461,13 @@ export async function loadMotionSource(file, env, max = 256) {
 }
 
 // morph types: [how the first picture leaves, how the second arrives], each "sort", "fade" or "cut"
+const MORPH_NAMES = { default: "Default", inout: "In and out", in: "In", out: "Out", fadeinout: "Fade in and out", fadein: "Fade in", fadeout: "Fade out", none: "None" };
 const MORPH_TYPES = { default: null, inout: ["sort", "sort"], in: ["cut", "sort"], out: ["sort", "cut"], fadeinout: ["fade", "fade"], fadein: ["cut", "fade"], fadeout: ["fade", "cut"], none: ["cut", "cut"] };
 // morph: every pixel of the first picture travels to a place in the second one. pixels are matched by brightness,
 // they fly on curved paths at different moments (so they pile up in layers on the way) and turn into the second picture's colours as they land.
-function renderMorph(a, b, o, k) {
+function renderMorph(a, b, o, k, lite = false) {
   // the gif is exactly as big as the first picture and never changes size; the second is scaled to fit inside it
-  const sc = Math.min(1, 300 / Math.max(a.w, a.h)) * k, W = Math.max(1, Math.round(a.w * sc)), H = Math.max(1, Math.round(a.h * sc));
+  const sc = Math.min(1, MORPH_MAX / Math.max(a.w, a.h)) * k, W = Math.max(1, Math.round(a.w * sc)), H = Math.max(1, Math.round(a.h * sc));
   const fitTo = (src, mode) => {
     const out = new Uint8Array(W * H * 4), f = src.frames[0];
     const s2 = mode === "fill" ? null : (mode === "cover" ? Math.max : Math.min)(W / src.w, H / src.h);
@@ -485,7 +495,7 @@ function renderMorph(a, b, o, k) {
     for (let c = 0; c < 3; c++) { c0[n * 3 + c] = A[ia * 4 + c]; c1[n * 3 + c] = B[ib * 4 + c]; }
     delay[n] = rnd(n) * 0.45; bend[n] = (rnd(n + 77777) - 0.5) * 0.7;
   }
-  const M = Math.max(10, Math.min(100, Math.round((Math.min(10, o.duration ?? 1.5) * 1000) / 40))), still = 8, frames = [];
+  const M = Math.max(lite ? 6 : 10, Math.min(100, Math.round((Math.min(10, o.duration ?? 1.5) * 1000) / (lite ? 80 : 40)))), still = lite ? 4 : 8, frames = [];
   const smooth = t => t * t * (3 - 2 * t);
   const kind = MORPH_TYPES[o.type] ? o.type : "default";
   if (kind === "default") {
@@ -549,7 +559,7 @@ function renderMorph(a, b, o, k) {
     for (let f = 0; f < still; f++) push(last);
   }
   const prep = prepareAnim({ w: W, h: H, frames });
-  return writeGif(W, H, prep.pal.table, prep.idx.map(data => ({ x: 0, y: 0, w: W, h: H, data })), 4);
+  return writeGif(W, H, prep.pal.table, prep.idx.map(data => ({ x: 0, y: 0, w: W, h: H, data })), lite ? 8 : 4);
 }
 
 export { readGif, prepareAnim, renderAnim, renderMorph, makePalette, writeGif };
@@ -622,17 +632,19 @@ export async function sendAnimation(i, env) {
         return;
       }
     }
+    // too big for Discord? first drop every other frame (the picture stays sharp), and only after that shrink it a little.
+    // it never goes below 72% of its size, so it doesn't turn blurry
+    const SQUEEZE = [[1, false], [1, true], [0.85, true], [0.72, true]];
     if (name === "morph") {
-      const a = await loadAnimSource(files[options.attachment]), b = await loadAnimSource(files[options.attachment2]);
-      for (const k of [1, 0.85, 0.7, 0.5]) {
-        gif = renderMorph(a, b, options, k);
+      const [a, b] = await Promise.all([loadAnimSource(files[options.attachment]), loadAnimSource(files[options.attachment2])]);
+      for (const [k, lite] of SQUEEZE) {
+        gif = renderMorph(a, b, options, k, lite);
         if (gif.size <= ANIM_LIMIT) break;
       }
     } else {
       const prep = prepareAnim(await loadAnimSource(files[options.attachment]));
-      // too big for Discord? shrink and try again
-      for (const k of [1, 0.85, 0.7, 0.5]) {
-        gif = renderAnim(prep, name, options, k);
+      for (const [k, lite] of SQUEEZE) {
+        gif = renderAnim(prep, name, options, k, lite);
         if (gif.size <= ANIM_LIMIT) break;
       }
     }
@@ -646,9 +658,10 @@ export async function sendAnimation(i, env) {
       if (!r?.ok) throw nope("That sound is too big to carry along. Try one under 6 MB.");
       uploads.push([await r.blob(), sound.filename]);
     }
-    const sent = await fetch(hook, { method: "PATCH", body: withFiles({}, uploads) });
+    const note = name === "morph" ? `-# type: ${MORPH_NAMES[MORPH_TYPES[options.type] ? options.type : "default"]}` : undefined;
+    const sent = await fetch(hook, { method: "PATCH", body: withFiles(note ? { content: note } : {}, uploads) });
     if (!sent.ok) throw new Error(`upload ${sent.status}`);
-    })(), new Promise((_, no) => setTimeout(() => no(nope("That took too long. Try a smaller picture.")), 45000))]);
+    })(), new Promise((_, no) => setTimeout(() => no(nope("That took too long. Try a smaller picture.")), 26000))]);
   } catch (e) {
     console.log(e.stack);
     await fetch(hook, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: e.asked ? e.message : oops(LINE_MUTE, 8) }) });

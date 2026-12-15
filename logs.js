@@ -5,7 +5,8 @@ const WIKI_URL = "https://glagglepedia.fandom.com";
 export const LOG_TYPES = [["Blocks", "block"], ["Deletions", "delete"], ["Moves", "move"], ["Protections", "protect"],
   ["Uploads", "upload"], ["New accounts", "newusers"], ["Rights changes", "rights"]];
 const mdSafe = s => String(s ?? "").replace(/[\\*_`~|[\]<>]/g, c => "\\" + c).replace(/\s+/g, " ").trim();
-const logUrl = (wiki, title) => `${wiki}/wiki/${encodeURIComponent(String(title).replace(/ /g, "_")).replace(/%3A/gi, ":").replace(/%2F/gi, "/").replace(/\(/g, "%28").replace(/\)/g, "%29")}`;
+export const wikiBase = env => (env?.WIKI_URL || WIKI_URL).replace(/\/$/, "");
+export const logUrl = (wiki, title) => `${wiki}/wiki/${encodeURIComponent(String(title).replace(/ /g, "_")).replace(/%3A/gi, ":").replace(/%2F/gi, "/").replace(/\(/g, "%28").replace(/\)/g, "%29")}`;
 function describeLog(e, wiki) {
   const p = e.params || {}, page = e.title ? `[${mdSafe(e.title)}](${logUrl(wiki, e.title)})` : "*(hidden)*";
   const who = e.userhidden ? "*(hidden)*" : `**${mdSafe(e.user)}**`;

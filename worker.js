@@ -2,6 +2,7 @@ import { HELP, HELP_IMAGE, LINE_GONE, deliver, hex, input, oops, sayOptions, tex
 import { LOG_TYPES, sendLogs } from "./logs.js";
 import { broadcast, clean, loadAssets, sendFact, sendMedia, sendQuote, sendSpeech } from "./media.js";
 import { readAttachment, readCssFile, sendTheme, themeCommand, themeForm } from "./themes.js";
+import { GLAGGLEPEDIA, glagglepediaCommand, moveWiki, sendWiki } from "./wiki.js";
 import { ANIMS, ANIM_COMMANDS, sendAnimation } from "./anim.js";
 export default {
   async fetch(req, env, ctx) {
@@ -40,6 +41,7 @@ export default {
               { type: 3, name: "type", description: "Only show one kind of log", choices: LOG_TYPES.map(([name, value]) => ({ name, value })) },
               { type: 3, name: "page", description: "Only show logs about this page", max_length: 200 },
               { type: 4, name: "amount", description: "How many logs to show, 1 to 15 (default 10)", min_value: 1, max_value: 15 }] },
+          GLAGGLEPEDIA,
           { name: "help", description: "Begging for help? How pathetic.", ...where },
           { name: "funfact", description: "Gives you a fun fact about us, you probably know that already.", ...where,
             options: [{ type: 3, name: "name", description: "Which of us you wish to hear about", required: true,
@@ -88,6 +90,15 @@ export default {
         ]
       }});
     }
+    if (i.type === 3 && i.data.custom_id.startsWith("gv:")) {
+      ctx.waitUntil(moveWiki(i, env));
+      return Response.json({ type: 6 });
+    }
+    if (i.type === 5 && i.data.custom_id.startsWith("gp:")) {
+      ctx.waitUntil(sendWiki(i, env));
+      return Response.json({ type: 5 });
+    }
+    if (i.type === 2 && i.data.name === "glagglepedia") return glagglepediaCommand(i, env, ctx);
     if (i.type === 3 && i.data.custom_id.startsWith("themego:")) {
       const [, type, view, template, mode] = i.data.custom_id.split(":");
       try {
