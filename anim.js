@@ -395,13 +395,18 @@ async function loadAnimSource(file) {
 // morph: every pixel of the first picture travels to a place in the second one. pixels are matched by brightness,
 // they fly on curved paths at different moments (so they pile up in layers on the way) and turn into the second picture's colours as they land.
 function renderMorph(a, b, o, k) {
-  const W0 = Math.max(a.w, b.w), H0 = Math.max(a.h, b.h);
-  const place = src => { const f = src.frames[0], out = new Uint8Array(W0 * H0 * 4), ox = Math.floor((W0 - src.w) / 2), oy = Math.floor((H0 - src.h) / 2);
-    for (let y = 0; y < src.h; y++) out.set(f.rgba.subarray(y * src.w * 4, (y + 1) * src.w * 4), ((y + oy) * W0 + ox) * 4); return out; };
-  // keeps the pixel count (and so the work and the gif size) small
-  const sc = Math.min(1, 200 / Math.max(W0, H0)) * k, W = Math.max(1, Math.round(W0 * sc)), H = Math.max(1, Math.round(H0 * sc));
-  let A = place(a), B = place(b);
-  if (W !== W0 || H !== H0) { A = shrink(A, W0, H0, W, H); B = shrink(B, W0, H0, W, H); }
+  // the gif is exactly as big as the first picture and never changes size; the second is scaled to fit inside it
+  const sc = Math.min(1, 200 / Math.max(a.w, a.h)) * k, W = Math.max(1, Math.round(a.w * sc)), H = Math.max(1, Math.round(a.h * sc));
+  const fitTo = (src, mode) => {
+    const out = new Uint8Array(W * H * 4), f = src.frames[0];
+    const s2 = mode === "fill" ? null : (mode === "cover" ? Math.max : Math.min)(W / src.w, H / src.h);
+    const tw = Math.max(1, Math.round(s2 ? src.w * s2 : W)), th = Math.max(1, Math.round(s2 ? src.h * s2 : H));
+    const px = tw === src.w && th === src.h ? f.rgba : shrink(f.rgba, src.w, src.h, tw, th), ox = Math.floor((W - tw) / 2), oy = Math.floor((H - th) / 2);
+    for (let y = 0; y < th; y++) { const Y = y + oy; if (Y < 0 || Y >= H) continue;
+      for (let x = 0; x < tw; x++) { const X = x + ox; if (X < 0 || X >= W) continue; const i = (y * tw + x) * 4; out.set(px.subarray(i, i + 4), (Y * W + X) * 4); } }
+    return out;
+  };
+  const A = fitTo(a, "fill"), B = fitTo(b, o.fit || "contain");
   const sorted = img => {
     const lum = new Float32Array(W * H), ids = [];
     for (let i = 0; i < W * H; i++) if (img[i * 4 + 3] >= 128) { ids.push(i); lum[i] = img[i * 4] * 0.3 + img[i * 4 + 1] * 0.59 + img[i * 4 + 2] * 0.11; }
@@ -423,6 +428,9 @@ function renderMorph(a, b, o, k) {
   const smooth = t => t * t * (3 - 2 * t);
   for (let f = 0; f < still * 2 + M; f++) {
     const g = f < still ? 0 : f >= still + M ? 1 : (f - still + 1) / M, rgba = new Uint8Array(W * H * 4);
+    // the second picture waits underneath: it speckles in at first, then brightens as the pixels arrive
+    if (g > 0) { const vis = Math.min(1, g * 4), lit = 0.3 + 0.7 * smooth(g);
+      for (const i of sb) if (rnd(i + 31337) < vis) { for (let c = 0; c < 3; c++) rgba[i * 4 + c] = B[i * 4 + c] * lit; rgba[i * 4 + 3] = 255; } }
     for (let n = 0; n < N; n++) {
       const t = Math.min(1, Math.max(0, (g - delay[n]) / 0.55)), e = smooth(t);
       const dx = x1[n] - x0[n], dy = y1[n] - y0[n], arc = Math.sin(Math.PI * e) * bend[n];
@@ -449,7 +457,8 @@ const infinityOptions = [att("attachment", "The picture, gif or video to fly abo
   px("owidth", "Width of the finished gif, in pixels", 32, 1000), px("oheight", "Height of the finished gif, in pixels", 32, 1000), secs("duration", "Seconds for one full lap, max 10 (default 4)")];
 const blobOptions = [att("attachment", "The picture, gif or video to squish"), secs("duration", "Seconds for one wobble, max 10 (default 1.5)"), squishOpt,
   px("owidth", "Width of the finished gif, in pixels", 32, 1000), px("oheight", "Height of the finished gif, in pixels", 32, 1000)];
-const morphOptions = [att("attachment", "The picture to start from"), att("attachment2", "The picture to turn into"), secs("duration", "Seconds the pixels take to move, max 10 (default 1.5)", 0.4)];
+const morphOptions = [att("attachment", "The picture to start from (sets the size of the gif)"), att("attachment2", "The picture to turn into (scaled to fit)"), secs("duration", "Seconds the pixels take to move, max 10 (default 1.5)", 0.4),
+  { type: 3, name: "fit", description: "How the second picture fits the first (default: fit inside)", choices: [{ name: "Fit inside", value: "contain" }, { name: "Stretch to fill", value: "fill" }, { name: "Fill and crop", value: "cover" }] }];
 const animCmd = (name, description, options) => ({ name, description, ...where, options });
 export const ANIM_COMMANDS = [
   animCmd("dvd", "Makes a media of yours bounce around the screen like the DVD logo, nostalgic.", [att("attachment", "The picture, gif or video to bounce around"), speedOpt,
