@@ -2,7 +2,7 @@ import { HELP, HELP_IMAGE, LINE_GONE, deliver, hex, input, oops, sayOptions, tex
 import { LOG_TYPES, sendLogs } from "./logs.js";
 import { broadcast, clean, loadAssets, sendFact, sendMedia, sendQuote, sendSpeech } from "./media.js";
 import { readAttachment, readCssFile, sendTheme, themeCommand, themeForm } from "./themes.js";
-import { ANIMS, sendAnimation } from "./anim.js";
+import { ANIMS, ANIM_COMMANDS, sendAnimation } from "./anim.js";
 export default {
   async fetch(req, env, ctx) {
     if (new URL(req.url).pathname === "/register") {
@@ -34,6 +34,7 @@ export default {
           { name: "pulse", description: "Makes a media of yours pulse like a heartbeat, unsettling.", ...where,
             options: [{ type: 11, name: "attachment", description: "The picture, gif or video to pulse", required: true },
               { type: 4, name: "strength", description: "How hard it throbs, 1 to 10 (default 5)", min_value: 1, max_value: 10 }, { type: 4, name: "speed", description: "How fast it goes, 1 to 10 (default 5)", min_value: 1, max_value: 10 }] },
+          ...ANIM_COMMANDS,
           { name: "logs", description: "Shows the latest Glagglepedia logs, or search the logs of one user.", ...where,
             options: [{ type: 3, name: "user", description: "Only show logs made by this user" },
               { type: 3, name: "type", description: "Only show one kind of log", choices: LOG_TYPES.map(([name, value]) => ({ name, value })) },
@@ -132,7 +133,7 @@ export default {
       return Response.json({ type: 5 });
     }
     if (ANIMS.has(i.data.name)) {
-      ctx.waitUntil(sendAnimation(i));
+      ctx.waitUntil(sendAnimation(i, env));
       return Response.json({ type: 5 });
     }
     if (i.data.name === "speechbox") {

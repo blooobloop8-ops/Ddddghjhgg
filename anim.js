@@ -1,6 +1,6 @@
 import { readPng } from "./media.js";
-import { LINE_MUTE, nope, oops, withFiles } from "./shared.js";
-// ---- animated gif commands: /bounce /slide /spin /shake /pulse ----
+import { LINE_MUTE, nope, oops, where, withFiles } from "./shared.js";
+// ---- animated gif commands: /bounce /slide /spin /shake /pulse /dvd /infinity /jumpscare /loophole /morph /circle /blob ----
 // no libraries: this reads gifs/pngs, then writes a transparent animated gif by hand.
 const ANIM_MAX = 300; // longest side (px) of the picture inside the gif
 const ANIM_LIMIT = 8e6; // biggest gif we will upload, in bytes
@@ -172,10 +172,10 @@ function lzwEncode(pix, w) {
   if (bits) out[n++] = acc & 255;
   return out.subarray(0, n);
 }
-function writeGif(ow, oh, table, frames, delay) {
+function writeGif(ow, oh, table, frames, delay, loop = true) {
   const parts = [], u16 = v => [v & 255, v >> 8];
   parts.push(new Uint8Array([...[..."GIF89a"].map(c => c.charCodeAt(0)), ...u16(ow), ...u16(oh), 0xf7, 0, 0]), table);
-  parts.push(new Uint8Array([0x21, 0xff, 11, ...[..."NETSCAPE2.0"].map(c => c.charCodeAt(0)), 3, 1, 0, 0, 0]));
+  if (loop) parts.push(new Uint8Array([0x21, 0xff, 11, ...[..."NETSCAPE2.0"].map(c => c.charCodeAt(0)), 3, 1, 0, 0, 0]));
   for (const f of frames) {
     parts.push(new Uint8Array([0x21, 0xf9, 4, 9, ...u16(delay), 0, 0, 0x2c, ...u16(f.x), ...u16(f.y), ...u16(f.w), ...u16(f.h), 0]));
     const data = lzwEncode(f.data, f.w), blocks = [8];
@@ -216,6 +216,16 @@ function drawSprite(src, sw, sh, ow, oh, cx, cy, ang, sx, sy = sx) {
   return { x: x0 + minX, y: y0 + minY, w: tw, h: th, data: trimmed };
 }
 
+// draws several copies of the picture on top of each other (largest first) into one full frame
+function drawLayers(src, sw, sh, ow, oh, layers, k) {
+  const data = new Uint8Array(ow * oh);
+  for (const p of layers) {
+    const r = drawSprite(src, sw, sh, ow, oh, p.cx, p.cy, p.ang || 0, k * (p.sx ?? p.s ?? 1), k * (p.sy ?? p.s ?? 1));
+    for (let y = 0; y < r.h; y++) for (let x = 0; x < r.w; x++) { const c = r.data[y * r.w + x]; if (c) data[(r.y + y) * ow + r.x + x] = c; }
+  }
+  return { x: 0, y: 0, w: ow, h: oh, data };
+}
+
 // what each command does. w and h are the picture's size on the canvas, at(u) says where it is at loop phase u (0 to 1)
 function animPlan(name, o, w, h) {
   const TAU = Math.PI * 2, D = Math.ceil(Math.hypot(w, h)), m = Math.pow(1.35, (o.speed ?? 5) - 5);
@@ -250,6 +260,52 @@ function animPlan(name, o, w, h) {
     return { ow: S, oh: S, ms: 600 / m, at: u => ({
       cx: S / 2 + amp * Math.sin(TAU * 7 * u), cy: S / 2 + amp * Math.sin(TAU * 5 * u + 1.3), ang: 0.1 * power * Math.sin(TAU * 6 * u + 0.5) }) };
   }
+  const tri = t => { t = ((t % 1) + 1) % 1; return t < 0.5 ? t * 2 : 2 - t * 2; };
+  if (name === "dvd") {
+    // classic screensaver: it flies in a straight line and bounces off all four walls
+    const spin = Math.round(o.spin ?? 0), ow = Math.ceil(Math.max(w, h) * 4), oh = Math.ceil(Math.max(w, h) * 3);
+    const bound = spin ? Math.hypot(w, h) : w, boundH = spin ? Math.hypot(w, h) : h;
+    const sc = Math.min((o.size ?? 100) / 100, (ow * 0.9) / bound, (oh * 0.9) / boundH), bw = bound * sc, bh = boundH * sc;
+    return { ow, oh, ms: 6000 / m, maxN: 100,
+      at: u => ({ cx: bw / 2 + (ow - bw) * tri(3 * u), cy: bh / 2 + (oh - bh) * tri(2 * u + 0.13), ang: TAU * spin * u, s: sc }) };
+  }
+  if (name === "infinity") {
+    // lemniscate (an infinity sign) like a boss flying about the arena
+    const ow = Math.ceil(o.owidth ? o.owidth : Math.max(w, h) * 4), oh = Math.ceil(o.oheight ? o.oheight : Math.max(w, h) * 2.4);
+    const sc = Math.min(1, (ow * 0.4) / w, (oh * 0.6) / h), bw = w * sc, bh = h * sc;
+    const pw = Math.max(0, Math.min(o.width ? o.width : Infinity, ow - bw)), ph = Math.max(0, Math.min(o.height ? o.height : Infinity, oh - bh));
+    return { ow, oh, ms: Math.min(10, o.duration ?? 4) * 1000, maxN: 100,
+      at: u => { const t = TAU * u, d = 1 + Math.sin(t) ** 2;
+        return { cx: ow / 2 + pw / 2 * Math.cos(t) / d, cy: oh / 2 + ph / 2 * (Math.sin(t) * Math.cos(t) / d) / 0.35355, ang: 0.12 * Math.sin(2 * t), s: sc }; } };
+  }
+  if (name === "circle") {
+    const D2 = Math.hypot(w, h), pw = o.width ? o.width : Math.max(w, h) * 2, ph = o.height ? o.height : Math.max(w, h) * 2;
+    const ow = Math.ceil(pw + w), oh = Math.ceil(ph + h);
+    return { ow, oh, ms: 2000 / m, maxN: 80, at: u => ({ cx: ow / 2 + pw / 2 * Math.cos(TAU * u), cy: oh / 2 + ph / 2 * Math.sin(TAU * u), ang: 0 }) };
+  }
+  if (name === "blob") {
+    // volume-preserving jelly wobble: wide and short, then tall and thin
+    const q = (o.squish ?? 5) / 10, ow = Math.ceil(o.owidth ? o.owidth : w * 1.8), oh = Math.ceil(o.oheight ? o.oheight : h * 1.8);
+    const f = 1 + 0.5 * q, base = Math.min(1, ow / (w * f), oh / (h * f));
+    return { ow, oh, ms: Math.min(10, o.duration ?? 1.5) * 1000, maxN: 100,
+      at: u => { const a = 0.4 * q * (0.75 * Math.sin(TAU * u) + 0.25 * Math.sin(TAU * 3 * u + 0.8)), sx = 1 + a;
+        return { cx: ow / 2, cy: oh / 2, ang: 0, sx: base * sx, sy: base / sx }; } };
+  }
+  if (name === "loophole") {
+    // endless zoom into the picture, like a picture of the picture of the picture
+    const q = 0.6, ow = Math.ceil(w), oh = Math.ceil(h);
+    return { ow, oh, ms: 2500 / m, maxN: 80,
+      layers: u => { const out = []; for (let n = 0; Math.pow(q, n - u) * Math.max(w, h) >= 2; n++) out.push({ cx: ow / 2, cy: oh / 2, ang: 0, s: Math.pow(q, n - u) }); return out; } };
+  }
+  if (name === "jumpscare") {
+    // creeps in the distance, lunges at the screen, then shakes. plays once.
+    const zt = o.zoomtime ?? 0.25, zs = o.zoomsize ?? 1, idle = 0.6, hold = 0.9, T = idle + zt + hold, ow = Math.ceil(w), oh = Math.ceil(h), big = 1.6 * zs;
+    return { ow, oh, once: true, ms: T * 1000, maxN: 100,
+      at: u => { const t = u * T; let s = 0.1 + 0.03 * Math.min(1, t / idle), amp = 0;
+        if (t >= idle && t < idle + zt) { const z = (t - idle) / zt; s = 0.13 + (big - 0.13) * z * z * z; }
+        else if (t >= idle + zt) { s = big; amp = Math.max(w, h) * 0.035 * zs; }
+        return { cx: ow / 2 + amp * Math.sin(TAU * 31 * t), cy: oh / 2 + amp * Math.sin(TAU * 23 * t + 1), ang: amp ? 0.03 * Math.sin(TAU * 17 * t) : 0, s }; } };
+  }
   // pulse: two quick heartbeats, then a rest
   const a = 0.06 * (o.strength ?? 5), ow = Math.ceil(w * (1 + a)), oh = Math.ceil(h * (1 + a));
   return { ow, oh, ms: 900 / m, at: u => ({ cx: ow / 2, cy: oh / 2, ang: 0, s: 1 + a * Math.pow(Math.max(0, Math.sin(2 * TAU * u)), 1.5) }) };
@@ -272,16 +328,17 @@ function renderAnim(prep, name, o, k = 1) {
   const { sw, sh, idx, starts, dur, pal } = prep, plan = animPlan(name, o, sw * k, sh * k);
   const ms = Math.max(250, plan.ms);
   // an animated source plays through while the effect repeats, so a gif keeps moving
-  const reps = idx.length > 1 ? Math.max(1, Math.min(Math.round(dur / ms), Math.floor(3500 / ms))) : 1;
-  const total = ms * reps, n = Math.max(6, Math.min(70, Math.round(total / 40)));
+  const reps = plan.once ? 1 : idx.length > 1 ? Math.max(1, Math.min(Math.round(dur / ms), Math.floor(3500 / ms))) : 1;
+  const total = ms * reps, n = Math.max(6, Math.min(plan.maxN ?? 70, Math.round(total / 40)));
   const delay = Math.max(2, Math.round(total / n / 10)), frames = [];
   for (let j = 0; j < n; j++) {
-    const p = plan.at((j * reps / n) % 1), t = (j * total / n) % dur;
+    const p = plan.at ? plan.at((j * reps / n) % 1) : {}, t = (j * total / n) % dur;
     let fi = 0;
     while (fi + 1 < starts.length && starts[fi + 1] <= t) fi++;
-    frames.push(drawSprite(idx[fi], sw, sh, plan.ow, plan.oh, p.cx, p.cy, p.ang || 0, k * (p.sx ?? p.s ?? 1), k * (p.sy ?? p.s ?? 1)));
+    frames.push(plan.layers ? drawLayers(idx[fi], sw, sh, plan.ow, plan.oh, plan.layers((j * reps / n) % 1), k)
+      : drawSprite(idx[fi], sw, sh, plan.ow, plan.oh, p.cx, p.cy, p.ang || 0, k * (p.sx ?? p.s ?? 1), k * (p.sy ?? p.s ?? 1)));
   }
-  return writeGif(plan.ow, plan.oh, pal.table, frames, delay);
+  return writeGif(plan.ow, plan.oh, pal.table, frames, delay, !plan.once);
 }
 
 // gets the first frame of anything (png, jpg, webp, video thumbnail) as one RGBA picture, same route /speechbox uses
@@ -328,20 +385,125 @@ async function loadAnimSource(file) {
   return stillPicture(file); // videos animate their thumbnail
 }
 
-export const ANIMS = new Set(["bounce", "slide", "spin", "shake", "pulse"]);
-export async function sendAnimation(i) {
+// morph: dissolves the first picture into the second while it squashes and grows
+function renderMorph(a, b, o, k) {
+  const W0 = Math.max(a.w, b.w), H0 = Math.max(a.h, b.h);
+  const place = src => { const f = src.frames[0], out = new Uint8Array(W0 * H0 * 4), ox = Math.floor((W0 - src.w) / 2), oy = Math.floor((H0 - src.h) / 2);
+    for (let y = 0; y < src.h; y++) out.set(f.rgba.subarray(y * src.w * 4, (y + 1) * src.w * 4), ((y + oy) * W0 + ox) * 4); return out; };
+  let A = place(a), B = place(b), W = W0, H = H0;
+  if (k < 1) { W = Math.max(1, Math.round(W0 * k)); H = Math.max(1, Math.round(H0 * k)); A = shrink(A, W0, H0, W, H); B = shrink(B, W0, H0, W, H); }
+  const steps = Math.max(6, Math.min(60, Math.round((Math.min(10, o.duration ?? 1.2) * 1000) / 50))), seq = [];
+  for (let n = 0; n < 10; n++) seq.push(0);
+  for (let n = 1; n <= steps; n++) seq.push(n / steps);
+  for (let n = 0; n < 10; n++) seq.push(1);
+  const at = (img, x, y, s) => { const ix = Math.floor((x + 0.5 - W / 2) / s + W / 2), iy = Math.floor((y + 0.5 - H / 2) / s + H / 2);
+    return ix < 0 || iy < 0 || ix >= W || iy >= H ? -1 : (iy * W + ix) * 4; };
+  const frames = seq.map(t => {
+    const e = t * t * (3 - 2 * t), sA = 1 - 0.3 * e, sB = 0.7 + 0.3 * e, rgba = new Uint8Array(W * H * 4);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const ia = at(A, x, y, sA), ib = at(B, x, y, sB);
+      const aa = ia < 0 ? 0 : A[ia + 3] * (1 - e), ab = ib < 0 ? 0 : B[ib + 3] * e, tot = aa + ab, o4 = (y * W + x) * 4;
+      if (tot <= 0) continue;
+      for (let c = 0; c < 3; c++) rgba[o4 + c] = ((ia < 0 ? 0 : A[ia + c] * aa) + (ib < 0 ? 0 : B[ib + c] * ab)) / tot;
+      rgba[o4 + 3] = Math.min(255, tot);
+    }
+    return { rgba, delay: 50 };
+  });
+  const prep = prepareAnim({ w: W, h: H, frames });
+  return writeGif(W, H, prep.pal.table, prep.idx.map(data => ({ x: 0, y: 0, w: W, h: H, data })), 5);
+}
+
+export { readGif, prepareAnim, renderAnim, renderMorph };
+
+const att = (name, description) => ({ type: 11, name, description, required: true });
+const speedOpt = { type: 4, name: "speed", description: "How fast it goes, 1 to 10 (default 5)", min_value: 1, max_value: 10 };
+const px = (name, description, min = 8, max = 2000) => ({ type: 4, name, description, min_value: min, max_value: max });
+const secs = (name, description, min = 0.5) => ({ type: 10, name, description, min_value: min, max_value: 10 });
+const squishOpt = { type: 4, name: "squish", description: "How squishy it gets, 1 to 10 (default 5)", min_value: 1, max_value: 10 };
+const infinityOptions = [att("attachment", "The picture, gif or video to fly about"), px("width", "How wide the infinity path is, in pixels"), px("height", "How tall the infinity path is, in pixels"),
+  px("owidth", "Width of the finished gif, in pixels", 32, 1000), px("oheight", "Height of the finished gif, in pixels", 32, 1000), secs("duration", "Seconds for one full lap, max 10 (default 4)")];
+const blobOptions = [att("attachment", "The picture, gif or video to squish"), secs("duration", "Seconds for one wobble, max 10 (default 1.5)"), squishOpt,
+  px("owidth", "Width of the finished gif, in pixels", 32, 1000), px("oheight", "Height of the finished gif, in pixels", 32, 1000)];
+const morphOptions = [att("attachment", "The picture to start from"), att("attachment2", "The picture to turn into"), secs("duration", "Seconds the change takes, max 10 (default 1.2)", 0.2)];
+const animCmd = (name, description, options) => ({ name, description, ...where, options });
+export const ANIM_COMMANDS = [
+  animCmd("dvd", "Makes a media of yours bounce around the screen like the DVD logo, nostalgic.", [att("attachment", "The picture, gif or video to bounce around"), speedOpt,
+    { type: 4, name: "spin", description: "Full turns it makes per lap (negative spins the other way, default 0)", min_value: -10, max_value: 10 },
+    { type: 4, name: "size", description: "How big it is, as a % of its size (default 100)", min_value: 10, max_value: 300 }]),
+  animCmd("infinity", "Makes a media of yours fly in an infinity symbol like a boss battle, epic.", infinityOptions),
+  animCmd("boss", "Makes a media of yours fly in an infinity symbol like a boss battle, epic.", infinityOptions),
+  animCmd("fly", "Makes a media of yours fly in an infinity symbol like a boss battle, epic.", infinityOptions),
+  animCmd("jumpscare", "Makes a media of yours jumpscare you. Five nights.", [att("attachment", "The picture, gif or video that jumps out at you"),
+    secs("zoomtime", "Seconds the lunge takes (default 0.25)", 0.05), { type: 10, name: "zoomsize", description: "How big it gets, as a multiplier (default 1)", min_value: 0.5, max_value: 4 },
+    { type: 11, name: "sound", description: "A sound to send along with it (optional)" }]),
+  animCmd("loophole", "Makes a media of yours zoom in forever, dizzying.", [att("attachment", "The picture, gif or video to fall into"), speedOpt]),
+  animCmd("morph", "Morphs the first media into the second, unsettling.", morphOptions),
+  animCmd("transform", "Morphs the first media into the second, unsettling.", morphOptions),
+  animCmd("circle", "Makes a media of yours move around in a circle, simple.", [att("attachment", "The picture, gif or video to send around"),
+    px("width", "How wide the circle is, in pixels"), px("height", "How tall the circle is, in pixels"), speedOpt]),
+  animCmd("blob", "Makes a media of yours squishy like a blob, gross.", blobOptions),
+  animCmd("slime", "Makes a media of yours squishy like a blob, gross.", blobOptions),
+  animCmd("squishy2", "Makes a media of yours squishy like a blob, gross.", blobOptions)
+];
+
+const ALIAS = { boss: "infinity", fly: "infinity", transform: "morph", slime: "blob", squishy2: "blob" };
+export const ANIMS = new Set(["bounce", "slide", "spin", "shake", "pulse", ...ANIM_COMMANDS.map(c => c.name)]);
+// jumpscare as a real mp4 (with sound): ffmpeg lives in mp4-service/, the worker only asks it. returns null if it isn't set up or fails
+async function jumpscareMp4(env, file, options, sound) {
+  if (!env?.MP4_URL) return null;
+  try {
+    const url = new URL(file.proxy_url);
+    url.searchParams.set("format", "png");
+    const r = await fetch(env.MP4_URL.replace(/\/$/, "") + "/jumpscare", { method: "POST",
+      headers: { "Content-Type": "application/json", ...(env.MP4_SECRET ? { Authorization: `Bearer ${env.MP4_SECRET}` } : {}) },
+      body: JSON.stringify({ image: url.toString(), sound: sound?.url, zoomtime: options.zoomtime, zoomsize: options.zoomsize }),
+      signal: AbortSignal.timeout(60000) });
+    if (!r.ok) throw new Error(`mp4 service ${r.status}: ${(await r.text()).slice(0, 200)}`);
+    const blob = await r.blob();
+    return blob.size <= ANIM_LIMIT ? new Blob([blob], { type: "video/mp4" }) : null;
+  } catch (e) { console.log(e.stack); return null; }
+}
+export async function sendAnimation(i, env) {
   const hook = `https://discord.com/api/v10/webhooks/${i.application_id}/${i.token}/messages/@original`;
   try {
-    const name = i.data.name, options = Object.fromEntries((i.data.options || []).map(o => [o.name, o.value]));
-    const prep = prepareAnim(await loadAnimSource(i.data.resolved.attachments[options.attachment]));
+    const name = ALIAS[i.data.name] || i.data.name, options = Object.fromEntries((i.data.options || []).map(o => [o.name, o.value]));
+    const files = i.data.resolved.attachments;
     let gif;
-    // too big for Discord? shrink and try again
-    for (const k of [1, 0.7, 0.5]) {
-      gif = renderAnim(prep, name, options, k);
-      if (gif.size <= ANIM_LIMIT) break;
+    if (name === "jumpscare") {
+      const snd = options.sound ? files[options.sound] : null;
+      if (snd && !/^(audio|video)\//.test(String(snd.content_type))) throw nope("That sound isn't a sound. Give me an audio file.");
+      const mp4 = await jumpscareMp4(env, files[options.attachment], options, snd);
+      if (mp4) {
+        const sent = await fetch(hook, { method: "PATCH", body: withFiles({}, [[mp4, "jumpscare.mp4"]]) });
+        if (!sent.ok) throw new Error(`upload ${sent.status}`);
+        return;
+      }
+    }
+    if (name === "morph") {
+      const a = await loadAnimSource(files[options.attachment]), b = await loadAnimSource(files[options.attachment2]);
+      for (const k of [1, 0.7, 0.5]) {
+        gif = renderMorph(a, b, options, k);
+        if (gif.size <= ANIM_LIMIT) break;
+      }
+    } else {
+      const prep = prepareAnim(await loadAnimSource(files[options.attachment]));
+      // too big for Discord? shrink and try again
+      for (const k of [1, 0.7, 0.5]) {
+        gif = renderAnim(prep, name, options, k);
+        if (gif.size <= ANIM_LIMIT) break;
+      }
     }
     if (gif.size > ANIM_LIMIT) throw nope("That came out too big for Discord, even squished. Try something smaller.");
-    const sent = await fetch(hook, { method: "PATCH", body: withFiles({}, [[gif, `${name}.gif`]]) });
+    const uploads = [[gif, `${name}.gif`]];
+    // a gif can't carry sound, so a sound for the jumpscare goes along as its own file
+    const sound = name === "jumpscare" && options.sound ? files[options.sound] : null;
+    if (sound) {
+      if (!/^(audio|video)\//.test(String(sound.content_type))) throw nope("That sound isn't a sound. Give me an audio file.");
+      const r = sound.size <= 6e6 ? await fetch(sound.url) : null;
+      if (!r?.ok) throw nope("That sound is too big to carry along. Try one under 6 MB.");
+      uploads.push([await r.blob(), sound.filename]);
+    }
+    const sent = await fetch(hook, { method: "PATCH", body: withFiles({}, uploads) });
     if (!sent.ok) throw new Error(`upload ${sent.status}`);
   } catch (e) {
     console.log(e.stack);
