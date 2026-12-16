@@ -1,5 +1,5 @@
 import { LINE_MUTE, MEDIA, oops, withFiles } from "./shared.js";
-import { loadMotionSource, makePalette, writeGif } from "./anim.js";
+import { loadMotionSource, makePalette, mp4Problem, writeGif } from "./anim.js";
 // ---- broadcast images ----
 const W = 480, H = 360, CLEAR = 1;
 let ICON, FONT, ADV, FADE, OVER, BIG, SMALL, SPEECH, COMIC40, CADV40;
@@ -441,7 +441,7 @@ export async function sendSpeech(i, env) {
     if (!sent.ok) throw new Error(`upload ${sent.status}`);
   } catch (e) {
     console.log(e.stack);
-    await fetch(hook, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: oops(LINE_MUTE, 5) }) });
+    await fetch(hook, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: oops(LINE_MUTE, 5) + `\n-# ${String(e.message || e).replace(/\s+/g, " ").slice(0, 250)}` }) });
   }
 }
 

@@ -4,6 +4,7 @@ import { LINE_MUTE, nope, oops, where, withFiles } from "./shared.js";
 // no libraries: this reads gifs/pngs, then writes a transparent animated gif by hand.
 const ANIM_MAX = 480; // longest side (px) of the picture inside the gif
 const MORPH_MAX = 360; // longest side of a morph gif. it used to be 300, which looked soft
+const STAGE_MAX = 900; // longest side of an animated gif
 const ANIM_LIMIT = 8e6; // biggest gif we will upload, in bytes
 const PIXEL_LIMIT = 2.5e6; // an original bigger than this (width x height) is never downloaded whole, only shrunk copies of it
 const smallEnough = f => (f.width || 0) * (f.height || 0) <= PIXEL_LIMIT && (f.size || 0) <= 6e6;
@@ -334,7 +335,7 @@ function animPlan(name, o, w, h) {
   if (name === "loophole") {
     // endless zoom into the picture, like a picture of the picture of the picture
     const q = 0.6, ow = Math.ceil(w), oh = Math.ceil(h);
-    return { ow, oh, ms: 2500 / m, maxN: 80,
+    return { ow, oh, ms: 2500 / m, maxN: 40,
       layers: u => { const out = []; for (let n = 0; Math.pow(q, n - u) * Math.max(w, h) >= 2; n++) out.push({ cx: ow / 2, cy: oh / 2, ang: 0, s: Math.pow(q, n - u) }); return out; } };
   }
   if (name === "jumpscare") {
@@ -364,12 +365,17 @@ function prepareAnim(src) {
   src.frames.forEach(f => { starts.push(dur); dur += f.delay; });
   return { sw: src.w, sh: src.h, pal, idx, rgba: src.frames.map(f => f.rgba), starts, dur };
 }
-function renderAnim(prep, name, o, k = 1, lite = false) {
-  const { sw, sh, idx, rgba, starts, dur, pal } = prep, plan = animPlan(name, o, sw * k, sh * k);
+function drawAnim(prep, name, o, k = 1) {
+  const { sw, sh, idx, rgba, starts, dur, pal } = prep;
+  let plan = animPlan(name, o, sw * k, sh * k);
+  // commands with a big stage (dvd, infinity...) used to make 1900px gifs: slow to draw and too big for Discord, so it re-drew them again and again.
+  // the whole gif is kept to ~900px on its longest side, which is still sharp in Discord
+  const over = Math.max(plan.ow, plan.oh) / STAGE_MAX;
+  if (over > 1) { k /= over; plan = animPlan(name, o, sw * k, sh * k); }
   const ms = Math.max(250, plan.ms);
   // an animated source plays through while the effect repeats, so a gif keeps moving
   const reps = plan.once ? 1 : idx.length > 1 ? Math.max(1, Math.min(Math.round(dur / ms), Math.floor(3500 / ms))) : 1;
-  const total = ms * reps, n = Math.max(6, Math.min(plan.maxN ?? 70, Math.round(total / (lite ? 80 : 40))));
+  const total = ms * reps, n = Math.max(6, Math.min(plan.maxN ?? 70, Math.round(total / 40)));
   const delay = Math.max(2, Math.round(total / n / 10)), frames = [];
   for (let j = 0; j < n; j++) {
     const p = plan.at ? plan.at((j * reps / n) % 1) : {}, t = (j * total / n) % dur;
@@ -378,8 +384,13 @@ function renderAnim(prep, name, o, k = 1, lite = false) {
     frames.push(plan.layers ? drawLayers(rgba[fi], sw, sh, plan.ow, plan.oh, plan.layers((j * reps / n) % 1), k, pal)
       : drawSprite(rgba[fi], sw, sh, plan.ow, plan.oh, p.cx, p.cy, p.ang || 0, k * (p.sx ?? p.s ?? 1), k * (p.sy ?? p.s ?? 1), pal));
   }
-  return writeGif(plan.ow, plan.oh, pal.table, frames, delay, !plan.once);
+  return { plan, pal, frames, delay };
 }
+function encodeAnim(d, lite) {
+  const frames = d.frames.filter((_, i) => !lite || i % 2 === 0);
+  return writeGif(d.plan.ow, d.plan.oh, d.pal.table, frames, lite ? d.delay * 2 : d.delay, !d.plan.once);
+}
+const renderAnim = (prep, name, o, k = 1, lite = false) => encodeAnim(drawAnim(prep, name, o, k), lite);
 
 // gets the first frame of anything (png, jpg, webp, video thumbnail) as one RGBA picture, same route /speechbox uses
 let IMAGES = null; // Cloudflare's Images binding (see wrangler.jsonc). it can read webp, jpg, gif, png and hands back a png
@@ -438,7 +449,7 @@ async function gifFrames(file, max) {
   }
   return null;
 }
-async function loadAnimSource(file) {
+async function loadAnimSource(file, env) {
   const type = String(file.content_type || "");
   if (!file.width || !(type.startsWith("image/") || type.startsWith("video/")))
     throw nope("I can only animate pictures, gifs and videos. Feed me one of those.");
@@ -446,12 +457,20 @@ async function loadAnimSource(file) {
     const gif = await gifFrames(file, ANIM_MAX);
     if (gif) return gif;
   }
-  return stillPicture(file); // videos animate their thumbnail
+  // a video becomes a short gif through the mp4 service, so it really moves. if that can't be done it falls back to its thumbnail
+  if (type.startsWith("video/")) {
+    const motion = await videoFrames(file, env, ANIM_MAX);
+    if (motion) return motion;
+  }
+  return stillPicture(file);
 }
 
 // a video as a short gif (first 5 seconds), made by the ffmpeg service in mp4-service/. null if it isn't set up or fails
+let MP4_PROBLEM = ""; // why the video service last failed, so the error message can say so instead of hiding it
+export const mp4Problem = () => MP4_PROBLEM;
 async function videoFrames(file, env, max) {
-  if (!env?.MP4_URL) return null;
+  MP4_PROBLEM = "";
+  if (!env?.MP4_URL) { MP4_PROBLEM = "MP4_URL is not set on the worker"; return null; }
   try {
     const r = await fetch(env.MP4_URL.replace(/\/$/, "") + "/gif", { method: "POST",
       headers: { "Content-Type": "application/json", ...(env.MP4_SECRET ? { Authorization: `Bearer ${env.MP4_SECRET}` } : {}) },
@@ -460,7 +479,7 @@ async function videoFrames(file, env, max) {
     const buf = await r.arrayBuffer();
     if (buf.byteLength > 12e6) throw new Error("converted gif too big");
     return readGif(buf, max);
-  } catch (e) { console.log(e.stack); return null; }
+  } catch (e) { console.log(e.stack); MP4_PROBLEM = `video service: ${String(e.message || e).replace(/\s+/g, " ").slice(0, 160)}`; return null; }
 }
 // frames for the speechbox: a gif keeps all its frames, a video becomes a short gif, and if that isn't possible
 // a video falls back to its thumbnail (one frame)
@@ -468,7 +487,9 @@ export async function loadMotionSource(file, env, max = 256) {
   IMAGES = env?.IMAGES || null;
   const type = String(file.content_type || "");
   const found = type === "image/gif" ? await gifFrames(file, max) : type.startsWith("video/") ? await videoFrames(file, env, max) : null;
-  return found || stillPicture(file, max);
+  if (found) return found;
+  try { return await stillPicture(file, max); }
+  catch (e) { throw new Error(`${e.message}${MP4_PROBLEM ? ` | ${MP4_PROBLEM}` : ""}`); }
 }
 
 // morph types: [how the first picture leaves, how the second arrives], each "sort", "fade" or "cut"
@@ -476,7 +497,7 @@ const MORPH_NAMES = { default: "Default", inout: "In and out", in: "In", out: "O
 const MORPH_TYPES = { default: null, inout: ["sort", "sort"], in: ["cut", "sort"], out: ["sort", "cut"], fadeinout: ["fade", "fade"], fadein: ["cut", "fade"], fadeout: ["fade", "cut"], none: ["cut", "cut"] };
 // morph: every pixel of the first picture travels to a place in the second one. pixels are matched by brightness,
 // they fly on curved paths at different moments (so they pile up in layers on the way) and turn into the second picture's colours as they land.
-function renderMorph(a, b, o, k, lite = false) {
+function drawMorph(a, b, o, k) {
   // the gif is exactly as big as the first picture and never changes size; the second is scaled to fit inside it
   const sc = Math.min(1, MORPH_MAX / Math.max(a.w, a.h)) * k, W = Math.max(1, Math.round(a.w * sc)), H = Math.max(1, Math.round(a.h * sc));
   const fitTo = (src, mode) => {
@@ -506,7 +527,7 @@ function renderMorph(a, b, o, k, lite = false) {
     for (let c = 0; c < 3; c++) { c0[n * 3 + c] = A[ia * 4 + c]; c1[n * 3 + c] = B[ib * 4 + c]; }
     delay[n] = rnd(n) * 0.45; bend[n] = (rnd(n + 77777) - 0.5) * 0.7;
   }
-  const M = Math.max(lite ? 6 : 10, Math.min(100, Math.round((Math.min(10, o.duration ?? 1.5) * 1000) / (lite ? 80 : 40)))), still = lite ? 4 : 8, frames = [];
+  const M = Math.max(10, Math.min(100, Math.round((Math.min(10, o.duration ?? 1.5) * 1000) / 40))), still = 8, frames = [];
   const smooth = t => t * t * (3 - 2 * t);
   const kind = MORPH_TYPES[o.type] ? o.type : "default";
   if (kind === "default") {
@@ -569,9 +590,15 @@ function renderMorph(a, b, o, k, lite = false) {
     const last = all("B", c1);
     for (let f = 0; f < still; f++) push(last);
   }
-  const prep = prepareAnim({ w: W, h: H, frames });
-  return writeGif(W, H, prep.pal.table, prep.idx.map(data => ({ x: 0, y: 0, w: W, h: H, data })), lite ? 8 : 4);
+  return { W, H, frames };
 }
+// encoding is the cheap part, so "too big" is answered by encoding again with every other frame, not by drawing everything again
+function encodeMorph(d, lite) {
+  d.prep ||= prepareAnim({ w: d.W, h: d.H, frames: d.frames });
+  const idx = d.prep.idx.filter((_, i) => !lite || i % 2 === 0);
+  return writeGif(d.W, d.H, d.prep.pal.table, idx.map(data => ({ x: 0, y: 0, w: d.W, h: d.H, data })), lite ? 8 : 4);
+}
+const renderMorph = (a, b, o, k, lite = false) => encodeMorph(drawMorph(a, b, o, k), lite);
 
 export { readGif, prepareAnim, renderAnim, renderMorph, makePalette, writeGif };
 
@@ -646,19 +673,19 @@ export async function sendAnimation(i, env) {
     }
     // too big for Discord? first drop every other frame (the picture stays sharp), and only after that shrink it a little.
     // it never goes below 72% of its size, so it doesn't turn blurry
-    const SQUEEZE = [[1, false], [1, true], [0.85, true], [0.72, true]];
+    // too big for Discord? first encode it again with every other frame (no redrawing, so it's quick and just as sharp),
+    // and only then draw it a little smaller. never below 72%, so it doesn't turn blurry
+    const fit = (draw, encode) => {
+      let d = draw(1);
+      for (const lite of [false, true]) { gif = encode(d, lite); if (gif.size <= ANIM_LIMIT) return; }
+      for (const k of [0.85, 0.72]) { d = draw(k); gif = encode(d, true); if (gif.size <= ANIM_LIMIT) return; }
+    };
     if (name === "morph") {
-      const [a, b] = await Promise.all([loadAnimSource(files[options.attachment]), loadAnimSource(files[options.attachment2])]);
-      for (const [k, lite] of SQUEEZE) {
-        gif = renderMorph(a, b, options, k, lite);
-        if (gif.size <= ANIM_LIMIT) break;
-      }
+      const [a, b] = await Promise.all([loadAnimSource(files[options.attachment], env), loadAnimSource(files[options.attachment2], env)]);
+      fit(k => drawMorph(a, b, options, k), encodeMorph);
     } else {
-      const prep = prepareAnim(await loadAnimSource(files[options.attachment]));
-      for (const [k, lite] of SQUEEZE) {
-        gif = renderAnim(prep, name, options, k, lite);
-        if (gif.size <= ANIM_LIMIT) break;
-      }
+      const prep = prepareAnim(await loadAnimSource(files[options.attachment], env));
+      fit(k => drawAnim(prep, name, options, k), encodeAnim);
     }
     if (gif.size > ANIM_LIMIT) throw nope("That came out too big for Discord, even squished. Try something smaller.");
     const uploads = [[gif, `${name}.gif`]];
@@ -670,12 +697,13 @@ export async function sendAnimation(i, env) {
       if (!r?.ok) throw nope("That sound is too big to carry along. Try one under 6 MB.");
       uploads.push([await r.blob(), sound.filename]);
     }
-    const note = name === "morph" ? `-# type: ${MORPH_NAMES[MORPH_TYPES[options.type] ? options.type : "default"]}` : undefined;
+    const lines = [name === "morph" ? `-# type: ${MORPH_NAMES[MORPH_TYPES[options.type] ? options.type : "default"]}` : "",
+      MP4_PROBLEM && String(files[options.attachment]?.content_type).startsWith("video/") ? `-# the video turned into a still picture: ${MP4_PROBLEM}` : ""].filter(Boolean), note = lines.join("\n") || undefined;
     const sent = await fetch(hook, { method: "PATCH", body: withFiles(note ? { content: note } : {}, uploads) });
     if (!sent.ok) throw new Error(`upload ${sent.status}`);
     })(), new Promise((_, no) => setTimeout(() => no(nope("That took too long. Try a smaller picture.")), 26000))]);
   } catch (e) {
     console.log(e.stack);
-    await fetch(hook, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: e.asked ? e.message : oops(LINE_MUTE, 8) + `\n-# ${String(e.message || e).replace(/\s+/g, " ").slice(0, 250)}` }) });
+    await fetch(hook, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: e.asked ? e.message : oops(LINE_MUTE, 8) + `\n-# ${String(e.message || e).replace(/\s+/g, " ").slice(0, 250)}${MP4_PROBLEM ? ` | ${MP4_PROBLEM}` : ""}` }) });
   }
 }

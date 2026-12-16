@@ -208,10 +208,10 @@ export async function moveWiki(i, env) {
     const sent = await patch(i, payload, [[blob, "preview.jpg"]]);
     if (!sent.ok) throw new Error(`upload ${sent.status} ${(await sent.text()).slice(0, 150)}`);
   } catch (e) {
-    // keep the message as it is and say what went wrong only to the person who pressed
+    // keep the message as it is and say what went wrong in the channel, where everyone can see it
     console.log(e.stack || e);
     await fetch(hook(i), { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ flags: 64, content: e.asked ? e.message : oops("The browser fell asleep on me. Try the button again in a moment.", 13) }) });
+      body: JSON.stringify({ content: e.asked ? e.message : oops("The browser fell asleep on me. Try the button again in a moment.", 13) }) });
   }
 }
 
