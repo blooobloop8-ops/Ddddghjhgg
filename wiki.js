@@ -10,8 +10,13 @@ const UA = "EnphosoBot (Discord bot for Glagglepedia)";
 const SCREENS = { d: { name: "Desktop", w: 1280, h: 900, dsf: 1 }, t: { name: "Tablet", w: 820, h: 1100, dsf: 1 }, m: { name: "Mobile", w: 430, h: 900, dsf: 2, mobile: true } };
 const MOBILE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3]; // zoom 1 is index 2
+const LINES = 10; // one press of Up or Down moves about this many lines of text (a line is ~24 px)
 const FILE_LIMIT = 9e6; // biggest file we upload to Discord as is
-const HIDE = "#onetrust-consent-sdk,#onetrust-banner-sdk,.top-ads-container,#top_leaderboard,.bottom-ads-container,.notifications-placeholder,.global-footer__bottom{display:none!important}";
+// empty boxes where ads would go (they leave a big blank gap), the cookie banner and the footer: hidden.
+// and the article is forced visible, in case the wiki's own scripts (which we don't wait for) would normally reveal it
+const HIDE = "#onetrust-consent-sdk,#onetrust-banner-sdk,.top-ads-container,.bottom-ads-container,.notifications-placeholder,.global-footer__bottom,"
+  + "[id^=top_leaderboard],[id^=top_boxad],[id^=incontent_],[id^=bottom_leaderboard],[class*=ad-slot],.adsbygoogle,.ad-slot-placeholder{display:none!important}"
+  + "#mw-content-text,.page-content,.mw-parser-output,.page__main{visibility:visible!important;opacity:1!important}";
 
 export const GLAGGLEPEDIA = { name: "glagglepedia", description: "Look something up on the real Glagglepedia: logs, pages or files.", ...where,
   options: [
@@ -96,7 +101,7 @@ async function browser(env, path, body, tries = 1, timeout = 18000) {
   }
   return res;
 }
-const BLOCK = ["/doubleclick|googlesyndication|googletagservices|adservice|amazon-adsystem|criteo|taboola|outbrain|googletagmanager|google-analytics|scorecardresearch|quantserve|onetrust|cookielaw|facebook\\.net|moatads|pubmatic|rubiconproject|adnxs|indexww|openx|bidswitch|casalemedia|tiktok|hotjar/i"];
+const BLOCK = ["/doubleclick|googlesyndication|googletagservices|adservice|amazon-adsystem|criteo|taboola|outbrain|scorecardresearch|quantserve|moatads|pubmatic|rubiconproject|adnxs|casalemedia/i"];
 async function shoot(env, url, st) {
   const { vw, vh, dsf, sc } = frame(st);
   const target = new URL(url);
@@ -104,7 +109,7 @@ async function shoot(env, url, st) {
   target.searchParams.set("useskin", sc.mobile ? "fandommobile" : "fandomdesktop");
   // fandom pages load dozens of ad and tracking scripts and never finish loading, so: don't wait for "load", and don't fetch the ad/tracker stuff at all
   const body = { url: target.toString(), viewport: { width: vw, height: vh, deviceScaleFactor: dsf, isMobile: !!sc.mobile, hasTouch: !!sc.mobile },
-    ...(sc.mobile ? { userAgent: MOBILE_UA } : {}), gotoOptions: { waitUntil: "domcontentloaded", timeout: 15000 }, waitForTimeout: 2500, addStyleTag: [{ content: HIDE }],
+    ...(sc.mobile ? { userAgent: MOBILE_UA } : {}), gotoOptions: { waitUntil: "domcontentloaded", timeout: 15000 }, waitForTimeout: 2000, waitForSelector: { selector: "#mw-content-text .mw-parser-output", visible: true, timeout: 8000 }, addStyleTag: [{ content: HIDE }],
     rejectRequestPattern: BLOCK, rejectResourceTypes: ["media", "websocket"],
     screenshotOptions: { type: "jpeg", quality: 85, captureBeyondViewport: true, clip: { x: 0, y: st.y, width: vw, height: vh } } };
   const ok = r => r.ok && String(r.headers.get("content-type")).startsWith("image/");
@@ -127,13 +132,13 @@ const within = (p, ms = 25000) => Promise.race([p, new Promise((_, no) => setTim
 // every button carries the view it leads to, so nothing has to be stored: gv:<button>:<y>:<zoom>:<mode>:<screen>
 const id = (b, st) => `gv:${b}:${Math.round(st.y)}:${st.z}:${st.m === "dark" ? "d" : "l"}:${st.s}`;
 function buttons(st, total) {
-  const { vh } = frame(st), step = Math.round(vh * 0.8), last = total ? Math.max(0, total - vh) : Infinity;
+  const { vh } = frame(st), step = LINES * 24, jump = Math.round(vh * 0.8), last = total ? Math.max(0, total - vh) : Infinity;
   const at = (y, z = st.z) => ({ ...st, y: Math.max(0, Math.min(last, Math.round(y))), z });
   const zoomTo = z => { const r = ZOOMS[z] / ZOOMS[st.z]; return at(st.y * r, z); }; // stays on roughly the same spot
   const b = (label, key, to, style = 2, off = false) => ({ type: 2, style, label, custom_id: id(key, to), disabled: off });
   const modeTo = { ...st, m: st.m === "dark" ? "light" : "dark" }, nextScreen = { ...st, y: 0, s: { d: "t", t: "m", m: "d" }[st.s] };
   return [
-    { type: 1, components: [b("⏫ Top", "top", at(0), 2, st.y <= 0), b("⬆ Up", "up", at(st.y - step), 1, st.y <= 0), b("⬇ Down", "down", at(st.y + step), 1, st.y >= last), b("⏬ Bottom", "bottom", at(last === Infinity ? st.y + step * 5 : last), 2, st.y >= last)] },
+    { type: 1, components: [b("⏫ Top", "top", at(0), 2, st.y <= 0), b("⬆ Up", "up", at(st.y - step), 1, st.y <= 0), b("⬇ Down", "down", at(st.y + step), 1, st.y >= last), b("⏬ Bottom", "bottom", at(last === Infinity ? st.y + jump * 5 : last), 2, st.y >= last)] },
     { type: 1, components: [b("➖ Zoom out", "zout", zoomTo(Math.max(0, st.z - 1)), 2, st.z <= 0), b("➕ Zoom in", "zin", zoomTo(Math.min(ZOOMS.length - 1, st.z + 1)), 2, st.z >= ZOOMS.length - 1),
       b("🔄 Reset", "reset", { ...st, y: 0, z: 2 }), b(st.m === "dark" ? "☀ Light" : "🌙 Dark", "mode", modeTo), b(`📱 ${SCREENS[nextScreen.s].name}`, "screen", nextScreen)] }
   ];
