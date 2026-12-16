@@ -2,7 +2,7 @@ import { HELP, HELP_IMAGE, LINE_GONE, deliver, hex, input, oops, sayOptions, tex
 import { LOG_TYPES, sendLogs } from "./logs.js";
 import { broadcast, clean, loadAssets, sendFact, sendMedia, sendQuote, sendSpeech } from "./media.js";
 import { readAttachment, readCssFile, sendTheme, themeCommand, themeForm } from "./themes.js";
-import { GLAGGLEPEDIA, glagglepediaCommand, moveWiki, sendWiki } from "./wiki.js";
+import { GLAGGLEPEDIA, glagglepediaCommand, moveWiki, pxModal, sendWiki } from "./wiki.js";
 import { ANIM_COMMANDS, ANIM_GROUP, flattenAnim, groupAnims, sendAnimation } from "./anim.js";
 export default {
   async fetch(req, env, ctx) {
@@ -91,6 +91,12 @@ export default {
       }});
     }
     if (i.type === 3 && i.data.custom_id.startsWith("gv:")) {
+      const [, key, ...rest] = i.data.custom_id.split(":");
+      if (key === "up" || key === "down") return pxModal(key, rest.join(":")); // asks how many pixels first
+      ctx.waitUntil(moveWiki(i, env));
+      return Response.json({ type: 6 });
+    }
+    if (i.type === 5 && i.data.custom_id.startsWith("gs:")) {
       ctx.waitUntil(moveWiki(i, env));
       return Response.json({ type: 6 });
     }

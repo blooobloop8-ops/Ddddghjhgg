@@ -10,7 +10,7 @@ const UA = "EnphosoBot (Discord bot for Glagglepedia)";
 const SCREENS = { d: { name: "Desktop", w: 1280, h: 900, dsf: 1 }, t: { name: "Tablet", w: 820, h: 1100, dsf: 1 }, m: { name: "Mobile", w: 430, h: 900, dsf: 2, mobile: true } };
 const MOBILE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3]; // zoom 1 is index 2
-const LINES = 10; // one press of Up or Down moves about this many lines of text (a line is ~24 px)
+const STEP = 240; // the pixels Up and Down start with in their popup (about 10 lines of text)
 const FILE_LIMIT = 9e6; // biggest file we upload to Discord as is
 // empty boxes where ads would go (they leave a big blank gap), the cookie banner and the footer: hidden.
 // and the article is forced visible, in case the wiki's own scripts (which we don't wait for) would normally reveal it
@@ -21,11 +21,7 @@ const HIDE = "#onetrust-consent-sdk,#onetrust-banner-sdk,.top-ads-container,.bot
 export const GLAGGLEPEDIA = { name: "glagglepedia", description: "Look something up on the real Glagglepedia: logs, pages or files.", ...where,
   options: [
     { type: 3, name: "type", description: "What to look up", required: true, choices: [
-      { name: "Log (the latest Glagglepedia logs)", value: "log" }, { name: "Page (a preview of a page)", value: "page" }, { name: "File (a preview, and the file itself)", value: "file" }] },
-    { type: 3, name: "name", description: "Page or file name to start with. For logs: only logs about this page", max_length: 200 },
-    { type: 3, name: "user", description: "Logs only: show logs made by this user" },
-    { type: 3, name: "filter", description: "Logs only: show one kind of log", choices: LOG_TYPES.map(([name, value]) => ({ name, value })) },
-    { type: 4, name: "amount", description: "Logs only: how many logs to show, 1 to 15 (default 10)", min_value: 1, max_value: 15 }] };
+      { name: "Log (the latest Glagglepedia logs)", value: "log" }, { name: "Page (a preview of a page)", value: "page" }, { name: "File (a preview, and the file itself)", value: "file" }] }] };
 
 const hook = i => `https://discord.com/api/v10/webhooks/${i.application_id}/${i.token}`;
 const api = async (env, params) => {
@@ -36,29 +32,32 @@ const api = async (env, params) => {
   return j;
 };
 
-// ---- the slash command itself ----
-export function glagglepediaCommand(i, env, ctx) {
+// ---- the slash command itself: every type asks for its details in a popup ----
+export function glagglepediaCommand(i) {
   const o = Object.fromEntries((i.data.options || []).map(x => [x.name, x.value]));
-  if (o.type === "log") {
-    // the old log system, fed the same options /logs takes
-    const options = [["user", o.user], ["type", o.filter], ["page", o.name], ["amount", o.amount]].filter(([, v]) => v !== undefined).map(([name, value]) => ({ name, value }));
-    ctx.waitUntil(sendLogs({ ...i, data: { ...i.data, options } }, env));
-    return Response.json({ type: 5 });
-  }
-  return modal(o.type, o.name);
+  return modal(o.type);
 }
 const select = (id, label, options) => ({ type: 18, label, component: { type: 3, custom_id: id, required: true, min_values: 1, max_values: 1, options } });
-function modal(kind, name) {
+const text = (id, label, extra = {}) => ({ type: 18, label, component: { type: 4, custom_id: id, style: 1, max_length: 200, ...extra } });
+function modal(kind) {
+  if (kind === "log") return Response.json({ type: 9, data: { custom_id: "gp:log", title: "Glagglepedia logs", components: [
+    text("user", "User (optional)", { required: false, placeholder: "Only logs made by this user" }),
+    select("kind", "Kind of log", [{ label: "All kinds", value: "all", default: true }, ...LOG_TYPES.map(([label, value]) => ({ label, value }))]),
+    text("page", "Page (optional)", { required: false, placeholder: "Only logs about this page" }),
+    select("amount", "How many", [{ label: "5", value: "5" }, { label: "10", value: "10", default: true }, { label: "15", value: "15" }])
+  ] } });
   const file = kind === "file";
   return Response.json({ type: 9, data: {
     custom_id: `gp:${kind}`, title: file ? "Glagglepedia file" : "Glagglepedia page",
     components: [
-      { type: 18, label: file ? "File name" : "Page name", component: { type: 4, custom_id: "name", style: 1, max_length: 200, required: true,
-        placeholder: file ? "File:Giggler.webp" : "wiki/Giggler", ...(name ? { value: name } : {}) } },
+      text("name", file ? "File name" : "Page name", { required: true, placeholder: file ? "File:Giggler.webp" : "wiki/Giggler" }),
       select("mode", "View mode", [{ label: "Light", value: "light", default: true }, { label: "Dark", value: "dark" }]),
       select("screen", "Screen", [{ label: "Desktop", value: "d", default: true }, { label: "Tablet", value: "t" }, { label: "Mobile", value: "m" }])
     ] } });
 }
+// the popup that asks how far to scroll
+const pxModal = (dir, rest) => Response.json({ type: 9, data: { custom_id: `gs:${dir}:${rest}`, title: dir === "up" ? "Scroll up" : "Scroll down",
+  components: [text("px", "How many pixels?", { required: true, value: String(STEP), placeholder: "1 to 5000", max_length: 4 })] } });
 
 // ---- finding the page on the wiki ----
 // "wiki/Giggler", "Giggler", "File:Giggler.webp" or a full link all work
@@ -72,7 +71,7 @@ export function cleanName(input, file) {
 async function lookup(env, input, file) {
   const title = cleanName(input, file);
   if (!title || title === "File:") throw nope(file ? "Tell me which file. Something like File:Giggler.webp." : "Tell me which page. Something like wiki/Giggler.");
-  const props = file ? { prop: "info|imageinfo", iiprop: "url|size|mime|mediatype", iiurlwidth: "1600" } : { prop: "info|extracts|pageimages", exintro: "1", explaintext: "1", exchars: "700", piprop: "original" };
+  const props = file ? { prop: "info|imageinfo", iiprop: "url|size|mime|mediatype", iiurlwidth: "1600" } : { prop: "info|extracts|pageimages|revisions", exintro: "1", explaintext: "1", exchars: "700", piprop: "original", rvprop: "content", rvslots: "main", rvsection: "0" };
   const ask = t => api(env, { action: "query", titles: t, redirects: "1", inprop: "url", ...props });
   let page = (await ask(title)).query?.pages?.[0], guessed = false;
   if (!page || page.missing || page.invalid) {
@@ -102,78 +101,116 @@ async function browser(env, path, body, tries = 1, timeout = 18000) {
   return res;
 }
 const BLOCK = ["/doubleclick|googlesyndication|googletagservices|adservice|amazon-adsystem|criteo|taboola|outbrain|scorecardresearch|quantserve|moatads|pubmatic|rubiconproject|adnxs|casalemedia/i"];
-async function shoot(env, url, st) {
+const ok = r => r.ok && String(r.headers.get("content-type")).startsWith("image/");
+const pageUrl = (url, st) => {
+  const t = new URL(url), sc = SCREENS[st.s];
+  t.searchParams.set("usetheme", st.m);
+  t.searchParams.set("useskin", sc.mobile ? "fandommobile" : "fandomdesktop");
+  return t.toString();
+};
+// the common part of every browser request. fandom pages load dozens of ad scripts and never finish loading, so we don't wait for "load",
+// we don't fetch the ad/tracker stuff, and we wait for the article text itself instead
+const request = (url, st) => {
   const { vw, vh, dsf, sc } = frame(st);
-  const target = new URL(url);
-  target.searchParams.set("usetheme", st.m);
-  target.searchParams.set("useskin", sc.mobile ? "fandommobile" : "fandomdesktop");
-  // fandom pages load dozens of ad and tracking scripts and never finish loading, so: don't wait for "load", and don't fetch the ad/tracker stuff at all
-  const body = { url: target.toString(), viewport: { width: vw, height: vh, deviceScaleFactor: dsf, isMobile: !!sc.mobile, hasTouch: !!sc.mobile },
-    ...(sc.mobile ? { userAgent: MOBILE_UA } : {}), gotoOptions: { waitUntil: "domcontentloaded", timeout: 15000 }, waitForTimeout: 2000, waitForSelector: { selector: "#mw-content-text .mw-parser-output", visible: true, timeout: 8000 }, addStyleTag: [{ content: HIDE }],
-    rejectRequestPattern: BLOCK, rejectResourceTypes: ["media", "websocket"],
-    screenshotOptions: { type: "jpeg", quality: 85, captureBeyondViewport: true, clip: { x: 0, y: st.y, width: vw, height: vh } } };
-  const ok = r => r.ok && String(r.headers.get("content-type")).startsWith("image/");
-  let res = await browser(env, "screenshot", body, 1, 22000);
+  return { url: pageUrl(url, st), viewport: { width: vw, height: vh, deviceScaleFactor: dsf, isMobile: !!sc.mobile, hasTouch: !!sc.mobile },
+    ...(sc.mobile ? { userAgent: MOBILE_UA } : {}), gotoOptions: { waitUntil: "domcontentloaded", timeout: 15000 }, waitForTimeout: 2000,
+    waitForSelector: { selector: "#mw-content-text .mw-parser-output", visible: true, timeout: 8000 }, addStyleTag: [{ content: HIDE }],
+    rejectRequestPattern: BLOCK, rejectResourceTypes: ["media", "websocket"] };
+};
+// the picture of the page at st.y. (measure: also ask how tall the whole page is, so scrolling can stop at the bottom)
+async function shoot(env, url, st, measure) {
+  const { vw, vh } = frame(st), base = request(url, st);
+  const height = measure ? browser(env, "scrape", { ...base, elements: [{ selector: "body" }] }, 1, 22000)
+    .then(async r => (r.ok ? (await r.json()).result?.[0]?.results?.[0]?.height : null)).catch(() => null) : Promise.resolve(null);
+  let res = await browser(env, "screenshot", { ...base, screenshotOptions: { type: "jpeg", quality: 85, captureBeyondViewport: true, clip: { x: 0, y: st.y, width: vw, height: vh } } }, 1, 22000);
   if (!ok(res)) {
     const why = `${res.status} ${(await res.text()).slice(0, 160)}`;
     console.log("screenshot failed:", why);
     // some option may have been refused: try again with only the basics
-    const plain = await browser(env, "screenshot", { url: target.toString(), viewport: body.viewport, gotoOptions: body.gotoOptions, screenshotOptions: { type: "jpeg", quality: 85 } }, 1, 12000);
+    const plain = await browser(env, "screenshot", { url: base.url, viewport: base.viewport, gotoOptions: base.gotoOptions, screenshotOptions: { type: "jpeg", quality: 85 } }, 1, 12000);
     if (!ok(plain)) throw Object.assign(new Error(`browser: ${why}`), { detail: `${plain.status} ${(await plain.text()).slice(0, 150)}`.replace(/\s+/g, " ") });
     res = plain;
   }
-  return { blob: await res.blob(), total: null };
+  const h = await height;
+  return { blob: await res.blob(), total: Number.isFinite(h) && h > 0 ? Math.round(h) : 0 };
 }
+// just the infobox, as its own picture (null when the page has none or it can't be found)
+async function infobox(env, url, st) {
+  try {
+    const { sc } = frame(st), base = request(url, { ...st, z: 2 });
+    const res = await browser(env, "screenshot", { ...base, viewport: { ...base.viewport, deviceScaleFactor: sc.dsf * 1.5 }, selector: "aside.portable-infobox",
+      waitForSelector: { selector: "aside.portable-infobox", visible: true, timeout: 8000 }, screenshotOptions: { type: "jpeg", quality: 88 } }, 1, 22000);
+    return ok(res) ? await res.blob() : null;
+  } catch (e) { console.log("infobox:", e.message); return null; }
+}
+const hasInfobox = page => /\{\{\s*infobox|<infobox/i.test(page.revisions?.[0]?.slots?.main?.content || "");
 
 // discord only lets the bot work ~30s after answering, so a slow browser must never run past that: give up at 25s
 const within = (p, ms = 25000) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error("browser too slow")), ms))]);
 
 // ---- the message and its buttons ----
-// every button carries the view it leads to, so nothing has to be stored: gv:<button>:<y>:<zoom>:<mode>:<screen>
-const id = (b, st) => `gv:${b}:${Math.round(st.y)}:${st.z}:${st.m === "dark" ? "d" : "l"}:${st.s}`;
-function buttons(st, total) {
-  const { vh } = frame(st), step = LINES * 24, jump = Math.round(vh * 0.8), last = total ? Math.max(0, total - vh) : Infinity;
+// every button carries the view it leads to, so nothing has to be stored: gv:<button>:<y>:<zoom>:<mode>:<screen>:<page height, 0 = not measured yet>
+const idRest = st => `${Math.round(st.y)}:${st.z}:${st.m === "dark" ? "d" : "l"}:${st.s}:${st.h || 0}`;
+const id = (b, st) => `gv:${b}:${idRest(st)}`;
+function buttons(st) {
+  const { vh } = frame(st), jump = Math.round(vh * 0.8), last = st.h ? Math.max(0, st.h - vh) : Infinity;
   const at = (y, z = st.z) => ({ ...st, y: Math.max(0, Math.min(last, Math.round(y))), z });
-  const zoomTo = z => { const r = ZOOMS[z] / ZOOMS[st.z]; return at(st.y * r, z); }; // stays on roughly the same spot
+  const zoomTo = z => ({ ...at(st.y * ZOOMS[z] / ZOOMS[st.z], z), h: 0 }); // stays on roughly the same spot; the page may get taller or shorter, so it is measured again
   const b = (label, key, to, style = 2, off = false) => ({ type: 2, style, label, custom_id: id(key, to), disabled: off });
-  const modeTo = { ...st, m: st.m === "dark" ? "light" : "dark" }, nextScreen = { ...st, y: 0, s: { d: "t", t: "m", m: "d" }[st.s] };
+  const nextScreen = { ...st, y: 0, h: 0, s: { d: "t", t: "m", m: "d" }[st.s] };
   return [
-    { type: 1, components: [b("⏫ Top", "top", at(0), 2, st.y <= 0), b("⬆ Up", "up", at(st.y - step), 1, st.y <= 0), b("⬇ Down", "down", at(st.y + step), 1, st.y >= last), b("⏬ Bottom", "bottom", at(last === Infinity ? st.y + jump * 5 : last), 2, st.y >= last)] },
-    { type: 1, components: [b("➖ Zoom out", "zout", zoomTo(Math.max(0, st.z - 1)), 2, st.z <= 0), b("➕ Zoom in", "zin", zoomTo(Math.min(ZOOMS.length - 1, st.z + 1)), 2, st.z >= ZOOMS.length - 1),
-      b("🔄 Reset", "reset", { ...st, y: 0, z: 2 }), b(st.m === "dark" ? "☀ Light" : "🌙 Dark", "mode", modeTo), b(`📱 ${SCREENS[nextScreen.s].name}`, "screen", nextScreen)] }
+    { type: 1, components: [b("Top", "top", at(0), 2, st.y <= 0), b("Up", "up", st, 1, st.y <= 0), b("Down", "down", st, 1, st.y >= last), b("Bottom", "bottom", at(last === Infinity ? st.y + jump * 5 : last), 2, st.y >= last)] },
+    { type: 1, components: [b("Zoom out", "zout", zoomTo(Math.max(0, st.z - 1)), 2, st.z <= 0), b("Zoom in", "zin", zoomTo(Math.min(ZOOMS.length - 1, st.z + 1)), 2, st.z >= ZOOMS.length - 1),
+      b("Reset", "reset", { ...st, y: 0, z: 2, h: 0 }), b(SCREENS[nextScreen.s].name, "screen", nextScreen)] }
   ];
 }
-function message(found, st, total, shot) {
-  const e = { title: found.page.title.slice(0, 256), url: found.url, color: 16777215, footer: { text: `${SCREENS[st.s].name} · ${st.m === "dark" ? "Dark" : "Light"} · zoom ${Math.round(ZOOMS[st.z] * 100)}% · scrolled ${Math.round(st.y)}px${total ? ` of ${total}` : ""} • Glagglepedia` } };
-  if (shot) e.image = { url: "attachment://preview.jpg" };
+// found: the page. shot: the picture (or null). info: "new" (a new infobox picture comes with this message), an existing attachment's id to keep, or null
+function message(found, st, shot, file, info) {
+  const e = { title: found.page.title.slice(0, 256), url: found.url, color: 16777215, footer: { text: `${SCREENS[st.s].name} · ${st.m === "dark" ? "Dark" : "Light"} · zoom ${Math.round(ZOOMS[st.z] * 100)}% · scrolled ${Math.round(st.y)}px${st.h ? ` of ${st.h}` : ""} • Glagglepedia` } };
+  const embeds = [e], attachments = [];
+  if (info) { // an existing attachment is kept by its id, a new one is numbered by its position in the upload
+    attachments.push({ id: info === "new" ? 1 : info, ...(info === "new" ? { filename: "infobox.jpg" } : {}) });
+    embeds.push({ url: found.url, image: { url: "attachment://infobox.jpg" } }); // embeds with the same link are shown together
+  }
+  if (shot) { e.image = { url: `attachment://${file}` }; attachments.unshift({ id: 0, filename: file }); }
   else { // no browser available: the wiki's own summary and picture
     const text = found.page.extract, img = found.page.original?.source || found.page.imageinfo?.[0]?.thumburl;
     if (text) e.description = text.slice(0, 900);
     if (img) e.image = { url: img };
   }
-  return { content: found.guessed ? `-# I couldn't find that exactly, so this is the closest match.` : "", embeds: [e], allowed_mentions: { parse: [] },
-    components: shot ? buttons(st, total) : [], ...(shot ? { attachments: [{ id: 0, filename: "preview.jpg" }] } : {}) };
+  return { content: found.guessed ? `-# I couldn't find that exactly, so this is the closest match.` : "", embeds, allowed_mentions: { parse: [] },
+    components: shot ? buttons(st) : [], attachments };
 }
 const patch = (i, payload, files = []) => fetch(`${hook(i)}/messages/@original`, { method: "PATCH", body: withFiles(payload, files) });
+const fileName = () => `preview-${Math.random().toString(36).slice(2, 8)}.jpg`; // a new name every time, so discord never shows the old picture
 
-// submitted the popup: find the page, show it, and (files) send the file itself
+// submitted a popup: logs, or find the page, show it, and (files) send the file itself
 export async function sendWiki(i, env) {
   const kind = i.data.custom_id.split(":")[1], file = kind === "file";
   try {
     const f = Object.fromEntries(i.data.components.map(r => { const c = r.component ?? r.components[0]; return [c.custom_id, c.value ?? c.values?.[0]]; }));
+    if (kind === "log") { // the old log system, fed the options it always takes
+      const options = [["user", f.user?.trim()], ["type", f.kind === "all" ? "" : f.kind], ["page", f.page?.trim()], ["amount", parseInt(f.amount) || 10]].filter(([, v]) => v).map(([name, value]) => ({ name, value }));
+      return await sendLogs({ ...i, data: { ...i.data, options } }, env);
+    }
     const found = await lookup(env, f.name, file);
     if (file && !found.page.imageinfo?.[0]?.url) throw nope(`${found.page.title} exists, but it isn't an uploaded file.`);
-    const st = { y: 0, z: 2, m: f.mode === "dark" ? "dark" : "light", s: SCREENS[f.screen] ? f.screen : "d" };
-    let shot = null, total = null, code = null, detail = "";
+    const st = { y: 0, z: 2, m: f.mode === "dark" ? "dark" : "light", s: SCREENS[f.screen] ? f.screen : "d", h: 0 };
+    let shot = null, info = null, code = null, detail = "";
     if (env.CF_ACCOUNT_ID && env.CF_API_TOKEN) {
-      try { ({ blob: shot, total } = await within(shoot(env, found.url, st))); } catch (e) { console.log(e.stack || e); code = 10; detail = e.detail || e.message; }
+      try {
+        const wantInfo = !file && hasInfobox(found.page);
+        const [main, box] = await within(Promise.all([shoot(env, found.url, st, true), wantInfo ? infobox(env, found.url, st) : null]));
+        shot = main.blob; st.h = main.total; info = box;
+      } catch (e) { console.log(e.stack || e); code = 10; detail = e.detail || e.message; }
     } else code = 11;
-    const payload = message(found, st, total, shot);
+    const name = fileName(), payload = message(found, st, shot, name, info ? "new" : null);
     if (code) payload.content = [payload.content, oops("The screenshot didn't work out, so here is what the wiki itself says.", code) + (detail ? `\n-# ${String(detail).replace(/\s+/g, " ").slice(0, 200)}` : "")].filter(Boolean).join("\n");
-    const sent = await patch(i, payload, shot ? [[shot, "preview.jpg"]] : []);
+    const files = shot ? [[shot, name], ...(info ? [[info, "infobox.jpg"]] : [])] : [];
+    const sent = await patch(i, payload, files);
     if (!sent.ok) throw new Error(`upload ${sent.status} ${(await sent.text()).slice(0, 150)}`);
     if (file) await sendFile(i, found);
-  } catch (e) { await fail(i, e, file ? 12 : 9); }
+  } catch (e) { await fail(i, e, kind === "log" ? 6 : file ? 12 : 9); }
 }
 
 // the file itself, as its own message. too big? ask the wiki for a big, sharp copy instead of a blurry one, else just link it
@@ -198,25 +235,35 @@ async function sendFile(i, found) {
     body: JSON.stringify({ content: `That file is too big to send here, so here is the link: ${info.url}`, allowed_mentions: { parse: [] } }) });
 }
 
-// pressed a button: same page, new view
+// pressed a button (or sent the scroll popup): same page, new view
 export async function moveWiki(i, env) {
   try {
-    const [, , y, z, m, s] = i.data.custom_id.split(":"), e = i.message?.embeds?.[0];
+    const parts = i.data.custom_id.split(":"), e = i.message?.embeds?.[0];
     if (!e?.url) throw nope("I lost track of which page this was. Run the command again.");
-    const st = { y: +y || 0, z: ZOOMS[+z] ? +z : 2, m: m === "d" ? "dark" : "light", s: SCREENS[s] ? s : "d" };
-    const { blob, total } = await within(shoot(env, e.url, st));
+    const [key, y, z, m, s, h] = parts.slice(1), scroll = parts[0] === "gs";
+    const st = { y: +y || 0, z: ZOOMS[+z] ? +z : 2, m: m === "d" ? "dark" : "light", s: SCREENS[s] ? s : "d", h: +h || 0 };
+    if (scroll) { // the popup said how many pixels
+      const px = Math.max(1, Math.min(5000, parseInt(i.data.components?.[0]?.component?.value ?? i.data.components?.[0]?.components?.[0]?.value) || STEP));
+      const last = st.h ? Math.max(0, st.h - frame(st).vh) : Infinity;
+      st.y = Math.max(0, Math.min(last, st.y + (key === "up" ? -px : px)));
+    }
+    // the infobox picture is made again only when the screen size changes. otherwise the one already on the message stays
+    const old = i.message.attachments?.find(a => /^infobox/.test(a.filename)), redo = key === "screen" && old;
+    const [main, box] = await within(Promise.all([shoot(env, e.url, st, !st.h), redo ? infobox(env, e.url, st) : null]));
+    st.h = main.total || st.h;
     const found = { page: { title: e.title }, url: e.url, guessed: false };
-    const payload = message(found, st, total, blob);
+    const name = fileName(), payload = message(found, st, main.blob, name, box ? "new" : old ? old.id : null);
     payload.content = "";
-    const sent = await patch(i, payload, [[blob, "preview.jpg"]]);
+    const sent = await patch(i, payload, [[main.blob, name], ...(box ? [[box, "infobox.jpg"]] : [])]);
     if (!sent.ok) throw new Error(`upload ${sent.status} ${(await sent.text()).slice(0, 150)}`);
   } catch (e) {
-    // keep the message as it is and say what went wrong in the channel, where everyone can see it
+    // the message stays as it is, and only the person who pressed sees what went wrong
     console.log(e.stack || e);
     await fetch(hook(i), { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content: e.asked ? e.message : oops("The browser fell asleep on me. Try the button again in a moment.", 13) }) });
+      body: JSON.stringify({ flags: 64, content: e.asked ? e.message : oops("The browser fell asleep on me. Try the button again in a moment.", 13) }) });
   }
 }
+export { pxModal };
 
 async function fail(i, e, code) {
   console.log(e.stack || e);
