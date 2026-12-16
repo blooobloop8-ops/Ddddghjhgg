@@ -2,7 +2,9 @@ import { readPng } from "./media.js";
 import { LINE_MUTE, nope, oops, where, withFiles } from "./shared.js";
 // ---- animated gif commands: /bounce /slide /spin /shake /pulse /dvd /infinity /jumpscare /loophole /morph /circle /blob ----
 // no libraries: this reads gifs/pngs, then writes a transparent animated gif by hand.
-const ANIM_MAX = 480; // longest side (px) of the picture inside the gif
+const ANIM_MAX = 480; // longest side (px) of a still picture inside the gif
+const MOTION_MAX = 320; // same for gifs and videos: they have many frames, so each one is kept smaller (the output is shrunk to fit anyway)
+const MOTION_FRAMES = 24; // a gif or video is boiled down to about this many frames, spread over its whole length
 const MORPH_MAX = 360; // longest side of a morph gif. it used to be 300, which looked soft
 const STAGE_MAX = 900; // longest side of an animated gif
 const ANIM_LIMIT = 8e6; // biggest gif we will upload, in bytes
@@ -23,10 +25,25 @@ function readGif(buffer, maxDim) {
   const w = Math.max(1, Math.round(W * k)), h = Math.max(1, Math.round(H * k));
   const canvas = new Uint8Array(W * H * 4), frames = [];
   // every frame costs about W x H of work, so the bigger the gif, the fewer frames we keep. this stops a huge gif from running the bot out of time
-  const maxFrames = Math.max(8, Math.min(60, Math.floor(30e6 / (W * H))));
+  const maxFrames = Math.max(8, Math.min(MOTION_FRAMES, Math.floor(30e6 / (W * H))));
   let gce = null, prev = null, saved = null;
   const skip = () => { while (p < b.length && b[p]) p += b[p] + 1; p++; };
-  while (p < b.length && frames.length < maxFrames) {
+  // count the frames first (cheap, nothing is decoded), so we know how many to skip to land near maxFrames
+  let count = 0;
+  for (let q = p; q < b.length;) {
+    const t = b[q++];
+    if (t === 0x3b) break;
+    if (t === 0x21) { q++; while (q < b.length && b[q]) q += b[q] + 1; q++; continue; }
+    if (t !== 0x2c) break;
+    const f = b[q + 8]; q += 9;
+    if (f & 0x80) q += 3 << ((f & 7) + 1);
+    q++;
+    while (q < b.length && b[q]) q += b[q] + 1;
+    q++; count++;
+  }
+  const step = Math.max(1, Math.ceil(Math.min(count, 300) / maxFrames));
+  let seen = 0;
+  while (p < b.length && seen < 300) {
     const t = b[p++];
     if (t === 0x3b) break;
     if (t === 0x21) {
@@ -64,7 +81,9 @@ function readGif(buffer, maxDim) {
         canvas[o] = table[v * 3]; canvas[o + 1] = table[v * 3 + 1]; canvas[o + 2] = table[v * 3 + 2]; canvas[o + 3] = 255;
       }
     }
-    frames.push({ rgba: shrink(canvas, W, H, w, h), delay: g.delay <= 10 ? 100 : g.delay });
+    // keep one frame out of every `step`. the ones in between are only drawn into the canvas (needed so the next kept frame is right), and their time is added to the kept frame
+    if (seen++ % step === 0) frames.push({ rgba: shrink(canvas, W, H, w, h), delay: 0 });
+    frames[frames.length - 1].delay += g.delay <= 10 ? 100 : g.delay; // every frame's time goes to the kept frame before it
     prev = { disposal: g.disposal, x: fx, y: fy, w: fw, h: fh };
     gce = null;
   }
@@ -454,12 +473,12 @@ async function loadAnimSource(file, env) {
   if (!file.width || !(type.startsWith("image/") || type.startsWith("video/")))
     throw nope("I can only animate pictures, gifs and videos. Feed me one of those.");
   if (type === "image/gif") {
-    const gif = await gifFrames(file, ANIM_MAX);
+    const gif = await gifFrames(file, MOTION_MAX);
     if (gif) return gif;
   }
   // a video becomes a short gif through the mp4 service, so it really moves. if that can't be done it falls back to its thumbnail
   if (type.startsWith("video/")) {
-    const motion = await videoFrames(file, env, ANIM_MAX);
+    const motion = await videoFrames(file, env, MOTION_MAX);
     if (motion) return motion;
   }
   return stillPicture(file);
@@ -474,7 +493,7 @@ async function videoFrames(file, env, max) {
   try {
     const r = await fetch(env.MP4_URL.replace(/\/$/, "") + "/gif", { method: "POST",
       headers: { "Content-Type": "application/json", ...(env.MP4_SECRET ? { Authorization: `Bearer ${env.MP4_SECRET}` } : {}) },
-      body: JSON.stringify({ video: file.url, size: max }), signal: AbortSignal.timeout(25000) });
+      body: JSON.stringify({ video: file.url, size: max }), signal: AbortSignal.timeout(20000) });
     if (!r.ok) throw new Error(`mp4 service ${r.status}: ${(await r.text()).slice(0, 200)}`);
     const buf = await r.arrayBuffer();
     if (buf.byteLength > 12e6) throw new Error("converted gif too big");
