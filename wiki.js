@@ -15,7 +15,7 @@ const FILE_LIMIT = 9e6; // biggest file we upload to Discord as is
 // empty boxes where ads would go (they leave a big blank gap), the cookie banner and the footer: hidden.
 // and the article is forced visible, in case the wiki's own scripts (which we don't wait for) would normally reveal it
 const HIDE = "#onetrust-consent-sdk,#onetrust-banner-sdk,.top-ads-container,.bottom-ads-container,.notifications-placeholder,.global-footer__bottom,"
-  + "[id^=top_leaderboard],[id^=top_boxad],[id^=incontent_],[id^=bottom_leaderboard],[class*=ad-slot],.adsbygoogle,.ad-slot-placeholder{display:none!important}"
+  + "[id^=top_leaderboard],[id^=top_boxad],[id^=incontent_],[id^=bottom_leaderboard],[id^=div-gpt-ad],[class*=ad-slot],[class*=ad_slot],.adsbygoogle,.ad-slot-placeholder,.sticky-ad,.fandom-ad,.ad-unit,.gpt-ad{display:none!important;min-height:0!important;margin:0!important}*{content-visibility:visible!important}"
   + "#mw-content-text,.page-content,.mw-parser-output,.page__main{visibility:visible!important;opacity:1!important}";
 
 export const GLAGGLEPEDIA = { name: "glagglepedia", description: "Look something up on the real Glagglepedia: logs, pages or files.", ...where,
@@ -113,10 +113,17 @@ const pageUrl = (url, st) => {
 const request = (url, st) => {
   const { vw, vh, dsf, sc } = frame(st);
   return { url: pageUrl(url, st), viewport: { width: vw, height: vh, deviceScaleFactor: dsf, isMobile: !!sc.mobile, hasTouch: !!sc.mobile },
-    ...(sc.mobile ? { userAgent: MOBILE_UA } : {}), gotoOptions: { waitUntil: "domcontentloaded", timeout: 15000 }, waitForTimeout: 2000,
+    ...(sc.mobile ? { userAgent: MOBILE_UA } : {}), gotoOptions: { waitUntil: "domcontentloaded", timeout: 15000 }, waitForTimeout: 3500,
     waitForSelector: { selector: "#mw-content-text .mw-parser-output", visible: true, timeout: 8000 }, addStyleTag: [{ content: HIDE + "html{scroll-behavior:auto!important}" }],
-    // the browser scrolls down itself. this loads the pictures lower on the page, and if the spot is past the end it simply stops at the bottom
-    ...(st.y ? { addScriptTag: [{ content: `window.scrollTo(0, ${Math.round(st.y)});` }] } : {}),
+    // fandom loads pictures and boxes only when they scroll into view, which left blank gaps. so the browser first walks down the whole page (quickly),
+    // turns every lazy picture on, and then goes back to the spot we want. if that spot is past the end it simply stops at the bottom
+    addScriptTag: [{ content: `(async()=>{
+      document.querySelectorAll('img[data-src]').forEach(i=>{i.src=i.dataset.src;i.removeAttribute('data-src');i.classList.remove('lazyload')});
+      document.querySelectorAll('img[loading=lazy]').forEach(i=>{i.loading='eager'});
+      const H=Math.min(document.documentElement.scrollHeight,14000);
+      for(let p=0;p<H;p+=700){window.scrollTo(0,p);await new Promise(r=>setTimeout(r,70));}
+      window.scrollTo(0,${Math.round(st.y)});
+    })();` }],
     rejectRequestPattern: BLOCK, rejectResourceTypes: ["media", "websocket"] };
 };
 // the picture of the page at st.y. (measure: also ask how tall the whole page is, so scrolling can stop at the bottom)
@@ -205,7 +212,7 @@ export async function sendWiki(i, env) {
       try {
         const wantInfo = !file && hasInfobox(found.page);
         const [main, box] = await within(Promise.all([shoot(env, found.url, st, true), wantInfo ? infobox(env, found.url, st) : null]));
-        shot = main.blob; st.h = main.total; info = box;
+        shot = main.blob; st.h = main.total; info = box; snap(st);
       } catch (e) { console.log(e.stack || e); code = 10; detail = e.detail || e.message; }
     } else code = 11;
     const name = fileName(), payload = message(found, st, shot, name, info ? "new" : null);
@@ -216,6 +223,13 @@ export async function sendWiki(i, env) {
     if (file) await sendFile(i, found);
   } catch (e) { await fail(i, e, kind === "log" ? 6 : file ? 12 : 9); }
 }
+
+// snap: a view that is too far down (or zoomed beyond the limits) is pulled back to the nearest place that exists
+const snap = st => {
+  st.z = Math.max(0, Math.min(ZOOMS.length - 1, st.z));
+  if (st.h) st.y = Math.max(0, Math.min(st.y, st.h - frame(st).vh));
+  st.y = Math.max(0, st.y);
+};
 
 // the file itself, as its own message. too big? ask the wiki for a big, sharp copy instead of a blurry one, else just link it
 async function sendFile(i, found) {
@@ -255,6 +269,7 @@ export async function moveWiki(i, env) {
     const old = i.message.attachments?.find(a => /^infobox/.test(a.filename)), redo = key === "screen" && old;
     const [main, box] = await within(Promise.all([shoot(env, e.url, st, !st.h), redo ? infobox(env, e.url, st) : null]));
     st.h = main.total || st.h;
+    snap(st); // went too far? the browser already stopped at the bottom, now the buttons agree with it
     const found = { page: { title: e.title }, url: e.url, guessed: false };
     const name = fileName(), payload = message(found, st, main.blob, name, box ? "new" : old ? old.id : null);
     payload.content = "";
