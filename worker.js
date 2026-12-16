@@ -3,14 +3,14 @@ import { LOG_TYPES, sendLogs } from "./logs.js";
 import { broadcast, clean, loadAssets, sendFact, sendMedia, sendQuote, sendSpeech } from "./media.js";
 import { readAttachment, readCssFile, sendTheme, themeCommand, themeForm } from "./themes.js";
 import { GLAGGLEPEDIA, glagglepediaCommand, moveWiki, sendWiki } from "./wiki.js";
-import { ANIMS, ANIM_COMMANDS, sendAnimation } from "./anim.js";
+import { ANIM_COMMANDS, ANIM_GROUP, flattenAnim, groupAnims, sendAnimation } from "./anim.js";
 export default {
   async fetch(req, env, ctx) {
     if (new URL(req.url).pathname === "/register") {
       const r = await fetch(`https://discord.com/api/v10/applications/${env.APP_ID}/commands`, {
         method: "PUT",
         headers: { Authorization: `Bot ${env.BOT_TOKEN}`, "Content-Type": "application/json" },
-        body: JSON.stringify([
+        body: JSON.stringify(groupAnims([
           { name: "say", description: "Force me to speak, this is really fun.", ...where, options: sayOptions },
           { name: "Reply", type: 3, ...where },
           { name: "Quote", type: 3, ...where },
@@ -56,7 +56,7 @@ export default {
               { type: 3, name: "mode", description: "Light or dark, you choose how it looks", choices: [{ name: "Light", value: "light" }, { name: "Dark", value: "dark" }] },
               { type: 3, name: "theme_template", description: "Start from one of our theme templates", choices: [{ name: "Enphosic Theme", value: "enphosic" }, { name: "Frowntown", value: "frowntown" }] }] },
           { name: "broadcast", description: "Broadcast a text on the Enphosoweb.", ...where, options: text("text") }
-        ])
+        ]))
       });
       return new Response(await r.text(), { status: r.status });
     }
@@ -143,8 +143,8 @@ export default {
       ctx.waitUntil(sendLogs(i, env));
       return Response.json({ type: 5 });
     }
-    if (ANIMS.has(i.data.name)) {
-      ctx.waitUntil(sendAnimation(i, env));
+    if (i.data.name === ANIM_GROUP && i.data.options?.[0]) {
+      ctx.waitUntil(sendAnimation(flattenAnim(i), env));
       return Response.json({ type: 5 });
     }
     if (i.data.name === "speechbox") {

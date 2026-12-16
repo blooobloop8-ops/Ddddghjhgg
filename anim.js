@@ -2,10 +2,10 @@ import { readPng } from "./media.js";
 import { LINE_MUTE, nope, oops, where, withFiles } from "./shared.js";
 // ---- animated gif commands: /bounce /slide /spin /shake /pulse /dvd /infinity /jumpscare /loophole /morph /circle /blob ----
 // no libraries: this reads gifs/pngs, then writes a transparent animated gif by hand.
-const ANIM_MAX = 480; // longest side (px) of a still picture inside the gif
-const MOTION_MAX = 320; // same for gifs and videos: they have many frames, so each one is kept smaller (the output is shrunk to fit anyway)
+const ANIM_MAX = 300; // longest side (px) of a still picture inside the gif
+const MOTION_MAX = 256; // same for gifs and videos: they have many frames, so each one is kept smaller (the output is shrunk to fit anyway)
 const MOTION_FRAMES = 24; // a gif or video is boiled down to about this many frames, spread over its whole length
-const MORPH_MAX = 360; // longest side of a morph gif. it used to be 300, which looked soft
+const MORPH_MAX = 300; // longest side of a morph gif
 const STAGE_MAX = 720; // longest side of an animated gif
 const ANIM_LIMIT = 8e6; // biggest gif we will upload, in bytes
 const PIXEL_LIMIT = 2.5e6; // an original bigger than this (width x height) is never downloaded whole, only shrunk copies of it
@@ -231,7 +231,7 @@ function writeGif(ow, oh, table, frames, delay, loop = true) {
 // draws the picture rotated and scaled around (cx, cy); returns just the rectangle that changed.
 // it samples the full-colour picture smoothly (bilinear) and only then picks a palette colour, so moving and
 // resizing no longer turns the picture into blocky, smeared pixels
-function drawSprite(src, sw, sh, ow, oh, cx, cy, ang, sx, sy = sx, pal) {
+function drawSprite(src, sw, sh, ow, oh, cx, cy, ang, sx, sy = sx, pal, srcIdx) {
   const cos = Math.cos(ang), sin = Math.sin(ang), hx = sw / 2, hy = sh / 2;
   // rotate first, then stretch, so a squash stays flat on the screen even while spinning
   const ex = sx * (Math.abs(cos) * hx + Math.abs(sin) * hy), ey = sy * (Math.abs(sin) * hx + Math.abs(cos) * hy);
@@ -240,34 +240,47 @@ function drawSprite(src, sw, sh, ow, oh, cx, cy, ang, sx, sy = sx, pal) {
   if (x1 <= x0 || y1 <= y0) return { x: 0, y: 0, w: 1, h: 1, data: new Uint8Array(1) };
   const rw = x1 - x0, rh = y1 - y0, data = new Uint8Array(rw * rh);
   let minX = rw, maxX = -1, minY = rh, maxY = -1;
+  if (ang === 0 && sx === 1 && sy === 1 && srcIdx) {
+    // the picture only moves (no turning, no resizing): copy its pixels as they are. exact, and several times faster
+    const ox = Math.round(cx - hx), oy = Math.round(cy - hy);
+    for (let y = 0; y < rh; y++) {
+      const v = y0 + y - oy;
+      if (v < 0 || v >= sh) continue;
+      for (let x = 0; x < rw; x++) {
+        const u = x0 + x - ox;
+        if (u < 0 || u >= sw) continue;
+        const c = srcIdx[v * sw + u];
+        if (!c) continue;
+        data[y * rw + x] = c;
+        if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y;
+      }
+    }
+  } else {
   // when the picture is drawn much smaller than it is, average a few samples per pixel so it doesn't get jagged
-  const ss = Math.min(sx, sy) < 0.6 ? 2 : 1, step = 1 / ss;
-  const px = (u, v, acc) => { // bilinear sample, alpha-weighted, adds into acc [r, g, b, a, weight]
-    const fu = Math.min(sw - 1, Math.max(0, u - 0.5)), fv = Math.min(sh - 1, Math.max(0, v - 0.5));
-    const iu = Math.floor(fu), iv = Math.floor(fv), tu = fu - iu, tv = fv - iv, ju = Math.min(sw - 1, iu + 1), jv = Math.min(sh - 1, iv + 1);
-    const w00 = (1 - tu) * (1 - tv), w10 = tu * (1 - tv), w01 = (1 - tu) * tv, w11 = tu * tv;
-    const a = (iv * sw + iu) * 4, b = (iv * sw + ju) * 4, c = (jv * sw + iu) * 4, d = (jv * sw + ju) * 4;
-    const a0 = src[a + 3] * w00, a1 = src[b + 3] * w10, a2 = src[c + 3] * w01, a3 = src[d + 3] * w11;
-    acc[0] += src[a] * a0 + src[b] * a1 + src[c] * a2 + src[d] * a3;
-    acc[1] += src[a + 1] * a0 + src[b + 1] * a1 + src[c + 1] * a2 + src[d + 1] * a3;
-    acc[2] += src[a + 2] * a0 + src[b + 2] * a1 + src[c + 2] * a2 + src[d + 2] * a3;
-    acc[3] += a0 + a1 + a2 + a3; acc[4]++;
-  };
-  const acc = [0, 0, 0, 0, 0];
+  const ss = Math.min(sx, sy) < 0.6 ? 2 : 1, step = 1 / ss, lut = pal.lut, n2 = ss * ss;
   for (let y = 0; y < rh; y++) {
     for (let x = 0; x < rw; x++) {
-      acc[0] = acc[1] = acc[2] = acc[3] = acc[4] = 0;
+      let r = 0, g = 0, bl = 0, al = 0;
       for (let j = 0; j < ss; j++) for (let i = 0; i < ss; i++) {
         const dy = (y0 + y + (j + 0.5) * step - cy) / sy, dx = (x0 + x + (i + 0.5) * step - cx) / sx;
         const u = dx * cos + dy * sin + hx, v = -dx * sin + dy * cos + hy;
         if (u < 0 || v < 0 || u >= sw || v >= sh) continue;
-        px(u, v, acc);
+        // bilinear sample, weighted by transparency
+        const fu = Math.min(sw - 1, Math.max(0, u - 0.5)), fv = Math.min(sh - 1, Math.max(0, v - 0.5));
+        const iu = fu | 0, iv = fv | 0, tu = fu - iu, tv = fv - iv, ju = iu + 1 < sw ? iu + 1 : iu, jv = iv + 1 < sh ? iv + 1 : iv;
+        const p = (iv * sw + iu) * 4, q = (iv * sw + ju) * 4, s = (jv * sw + iu) * 4, t = (jv * sw + ju) * 4;
+        const a0 = src[p + 3] * (1 - tu) * (1 - tv), a1 = src[q + 3] * tu * (1 - tv), a2 = src[s + 3] * (1 - tu) * tv, a3 = src[t + 3] * tu * tv;
+        r += src[p] * a0 + src[q] * a1 + src[s] * a2 + src[t] * a3;
+        g += src[p + 1] * a0 + src[q + 1] * a1 + src[s + 1] * a2 + src[t + 1] * a3;
+        bl += src[p + 2] * a0 + src[q + 2] * a1 + src[s + 2] * a2 + src[t + 2] * a3;
+        al += a0 + a1 + a2 + a3;
       }
-      if (acc[3] / (ss * ss) < 128) continue; // mostly see-through here
-      const c = pal.nearest(acc[0] / acc[3], acc[1] / acc[3], acc[2] / acc[3]);
-      data[y * rw + x] = c;
+      if (al / n2 < 128) continue; // mostly see-through here
+      const R = r / al, G = g / al, B = bl / al;
+      data[y * rw + x] = lut[((R & 252) << 10) | ((G & 252) << 4) | ((B & 252) >> 2)] || pal.nearest(R, G, B);
       if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y;
     }
+  }
   }
   if (maxX < 0) return { x: 0, y: 0, w: 1, h: 1, data: new Uint8Array(1) };
   // trim to the pixels that are actually drawn
@@ -277,10 +290,10 @@ function drawSprite(src, sw, sh, ow, oh, cx, cy, ang, sx, sy = sx, pal) {
 }
 
 // draws several copies of the picture on top of each other (largest first) into one full frame
-function drawLayers(src, sw, sh, ow, oh, layers, k, pal) {
+function drawLayers(src, sw, sh, ow, oh, layers, k, pal, srcIdx) {
   const data = new Uint8Array(ow * oh);
   for (const p of layers) {
-    const r = drawSprite(src, sw, sh, ow, oh, p.cx, p.cy, p.ang || 0, k * (p.sx ?? p.s ?? 1), k * (p.sy ?? p.s ?? 1), pal);
+    const r = drawSprite(src, sw, sh, ow, oh, p.cx, p.cy, p.ang || 0, k * (p.sx ?? p.s ?? 1), k * (p.sy ?? p.s ?? 1), pal, srcIdx);
     for (let y = 0; y < r.h; y++) for (let x = 0; x < r.w; x++) { const c = r.data[y * r.w + x]; if (c) data[(r.y + y) * ow + r.x + x] = c; }
   }
   return { x: 0, y: 0, w: ow, h: oh, data };
@@ -400,8 +413,8 @@ function drawAnim(prep, name, o, k = 1) {
     const p = plan.at ? plan.at((j * reps / n) % 1) : {}, t = (j * total / n) % dur;
     let fi = 0;
     while (fi + 1 < starts.length && starts[fi + 1] <= t) fi++;
-    frames.push(plan.layers ? drawLayers(rgba[fi], sw, sh, plan.ow, plan.oh, plan.layers((j * reps / n) % 1), k, pal)
-      : drawSprite(rgba[fi], sw, sh, plan.ow, plan.oh, p.cx, p.cy, p.ang || 0, k * (p.sx ?? p.s ?? 1), k * (p.sy ?? p.s ?? 1), pal));
+    frames.push(plan.layers ? drawLayers(rgba[fi], sw, sh, plan.ow, plan.oh, plan.layers((j * reps / n) % 1), k, pal, idx[fi])
+      : drawSprite(rgba[fi], sw, sh, plan.ow, plan.oh, p.cx, p.cy, p.ang || 0, k * (p.sx ?? p.s ?? 1), k * (p.sy ?? p.s ?? 1), pal, idx[fi]));
   }
   return { plan, pal, frames, delay };
 }
@@ -656,6 +669,17 @@ export const ANIM_COMMANDS = [
 ];
 
 const ALIAS = { boss: "infinity", fly: "infinity", transform: "morph", slime: "blob", squishy2: "blob" };
+// all the animation commands live under one command, /anim bounce, /anim spin, /anim morph ... (change the name here to rename it)
+export const ANIM_GROUP = "anim";
+export const groupAnims = list => {
+  const subs = list.filter(c => ANIMS.has(c.name)).map(c => ({ type: 1, name: c.name, description: c.description, options: c.options }));
+  return [{ name: ANIM_GROUP, description: "Turn a picture, gif or video into an animation: bounce, spin, morph and more.", ...where, options: subs }, ...list.filter(c => !ANIMS.has(c.name))];
+};
+// a /anim interaction looks like { name: "anim", options: [{ name: "bounce", options: [...] }] }. this flattens it so the rest of the code sees { name: "bounce", options: [...] }
+export const flattenAnim = i => {
+  const sub = i.data.options?.[0];
+  return { ...i, data: { ...i.data, name: sub.name, options: sub.options || [] } };
+};
 export const ANIMS = new Set(["bounce", "slide", "spin", "shake", "pulse", ...ANIM_COMMANDS.map(c => c.name)]);
 // jumpscare as a real mp4 (with sound): ffmpeg lives in mp4-service/, the worker only asks it. returns null if it isn't set up or fails
 async function jumpscareMp4(env, file, options, sound) {
