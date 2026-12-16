@@ -96,34 +96,32 @@ async function browser(env, path, body, tries = 1, timeout = 18000) {
   }
   return res;
 }
+const BLOCK = ["/doubleclick|googlesyndication|googletagservices|adservice|amazon-adsystem|criteo|taboola|outbrain|googletagmanager|google-analytics|scorecardresearch|quantserve|onetrust|cookielaw|facebook\\.net|moatads|pubmatic|rubiconproject|adnxs|indexww|openx|bidswitch|casalemedia|tiktok|hotjar/i"];
 async function shoot(env, url, st) {
   const { vw, vh, dsf, sc } = frame(st);
   const target = new URL(url);
   target.searchParams.set("usetheme", st.m);
   target.searchParams.set("useskin", sc.mobile ? "fandommobile" : "fandomdesktop");
-  const common = { url: target.toString(), viewport: { width: vw, height: vh, deviceScaleFactor: dsf, isMobile: !!sc.mobile, hasTouch: !!sc.mobile },
-    ...(sc.mobile ? { userAgent: MOBILE_UA } : {}), gotoOptions: { waitUntil: "load", timeout: 12000 }, waitForTimeout: 1000, addStyleTag: [{ content: HIDE }] };
-  // 1st try: exact crop + page height. 2nd try: the plainest request possible (just the top of the page), in case a fancy option is what the browser choked on
+  // fandom pages load dozens of ad and tracking scripts and never finish loading, so: don't wait for "load", and don't fetch the ad/tracker stuff at all
+  const body = { url: target.toString(), viewport: { width: vw, height: vh, deviceScaleFactor: dsf, isMobile: !!sc.mobile, hasTouch: !!sc.mobile },
+    ...(sc.mobile ? { userAgent: MOBILE_UA } : {}), gotoOptions: { waitUntil: "domcontentloaded", timeout: 15000 }, waitForTimeout: 2500, addStyleTag: [{ content: HIDE }],
+    rejectRequestPattern: BLOCK, rejectResourceTypes: ["media", "websocket"],
+    screenshotOptions: { type: "jpeg", quality: 85, captureBeyondViewport: true, clip: { x: 0, y: st.y, width: vw, height: vh } } };
   const ok = r => r.ok && String(r.headers.get("content-type")).startsWith("image/");
-  const [shot, size] = await Promise.all([
-    browser(env, "screenshot", { ...common, screenshotOptions: { type: "jpeg", quality: 85, captureBeyondViewport: true, clip: { x: 0, y: st.y, width: vw, height: vh } } }, 1, 10000).catch(e => e),
-    browser(env, "scrape", { ...common, elements: [{ selector: "body" }] }, 1, 8000).then(async r => (r.ok ? (await r.json()).result?.[0]?.results?.[0]?.height : null)).catch(() => null)
-  ]);
-  if (!(shot instanceof Response) || !ok(shot)) {
-    const why = shot instanceof Response ? `${shot.status} ${(await shot.text()).slice(0, 160)}` : String(shot.message || shot);
-    console.log("full screenshot failed:", why);
-    const plain = await browser(env, "screenshot", { url: target.toString(), viewport: { width: vw, height: vh, deviceScaleFactor: dsf }, screenshotOptions: { type: "jpeg", quality: 85 } }, 1, 9000).catch(e => e);
-    if (!(plain instanceof Response) || !ok(plain)) {
-      const why2 = plain instanceof Response ? `${plain.status} ${(await plain.text()).slice(0, 160)}` : String(plain.message || plain);
-      throw Object.assign(new Error(`browser: ${why} | plain: ${why2}`), { detail: why2.replace(/\s+/g, " ").slice(0, 150) });
-    }
-    return { blob: await plain.blob(), total: null };
+  let res = await browser(env, "screenshot", body, 1, 22000);
+  if (!ok(res)) {
+    const why = `${res.status} ${(await res.text()).slice(0, 160)}`;
+    console.log("screenshot failed:", why);
+    // some option may have been refused: try again with only the basics
+    const plain = await browser(env, "screenshot", { url: target.toString(), viewport: body.viewport, gotoOptions: body.gotoOptions, screenshotOptions: { type: "jpeg", quality: 85 } }, 1, 12000);
+    if (!ok(plain)) throw Object.assign(new Error(`browser: ${why}`), { detail: `${plain.status} ${(await plain.text()).slice(0, 150)}`.replace(/\s+/g, " ") });
+    res = plain;
   }
-  return { blob: await shot.blob(), total: Number.isFinite(size) && size > 0 ? Math.round(size) : null };
+  return { blob: await res.blob(), total: null };
 }
 
-// discord only lets the bot work ~30s after answering, so a slow browser must never run past that: give up at 20s
-const within = (p, ms = 20000) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error("browser too slow")), ms))]);
+// discord only lets the bot work ~30s after answering, so a slow browser must never run past that: give up at 25s
+const within = (p, ms = 25000) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error("browser too slow")), ms))]);
 
 // ---- the message and its buttons ----
 // every button carries the view it leads to, so nothing has to be stored: gv:<button>:<y>:<zoom>:<mode>:<screen>

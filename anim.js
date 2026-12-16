@@ -6,12 +6,12 @@ const ANIM_MAX = 480; // longest side (px) of a still picture inside the gif
 const MOTION_MAX = 320; // same for gifs and videos: they have many frames, so each one is kept smaller (the output is shrunk to fit anyway)
 const MOTION_FRAMES = 24; // a gif or video is boiled down to about this many frames, spread over its whole length
 const MORPH_MAX = 360; // longest side of a morph gif. it used to be 300, which looked soft
-const STAGE_MAX = 900; // longest side of an animated gif
+const STAGE_MAX = 720; // longest side of an animated gif
 const ANIM_LIMIT = 8e6; // biggest gif we will upload, in bytes
 const PIXEL_LIMIT = 2.5e6; // an original bigger than this (width x height) is never downloaded whole, only shrunk copies of it
 const smallEnough = f => (f.width || 0) * (f.height || 0) <= PIXEL_LIMIT && (f.size || 0) <= 6e6;
 // every download gets a time limit, so a stuck one can't leave the bot "thinking" forever
-const grab = url => fetch(url, { headers: { "User-Agent": "DiscordBot (https://discord.com, 1.0)" }, signal: AbortSignal.timeout(15000) });
+const grab = url => fetch(url, { headers: { "User-Agent": "DiscordBot (https://discord.com, 1.0)" }, signal: AbortSignal.timeout(9000) });
 
 // gif reader: every frame comes out as small RGBA, already composited (disposal + transparency handled)
 function readGif(buffer, maxDim) {
@@ -394,7 +394,7 @@ function drawAnim(prep, name, o, k = 1) {
   const ms = Math.max(250, plan.ms);
   // an animated source plays through while the effect repeats, so a gif keeps moving
   const reps = plan.once ? 1 : idx.length > 1 ? Math.max(1, Math.min(Math.round(dur / ms), Math.floor(3500 / ms))) : 1;
-  const total = ms * reps, n = Math.max(6, Math.min(plan.maxN ?? 70, Math.round(total / 40)));
+  const total = ms * reps, n = Math.max(6, Math.min(plan.maxN ?? 48, 60, Math.round(total / 50)));
   const delay = Math.max(2, Math.round(total / n / 10)), frames = [];
   for (let j = 0; j < n; j++) {
     const p = plan.at ? plan.at((j * reps / n) % 1) : {}, t = (j * total / n) % dur;
@@ -458,7 +458,7 @@ async function gifFrames(file, max) {
       const buf = await r.arrayBuffer();
       if (buf.byteLength > 12e6) throw new Error("gif download too big");
       return readGif(buf, max);
-    } catch (e) { console.log(e.stack); }
+    } catch (e) { console.log(e.stack); if (!/too big|too heavy/.test(String(e.message))) break; } // a smaller copy only helps when it was too big
   }
   if (smallEnough(file)) {
     try {
@@ -493,7 +493,7 @@ async function videoFrames(file, env, max) {
   try {
     const r = await fetch(env.MP4_URL.replace(/\/$/, "") + "/gif", { method: "POST",
       headers: { "Content-Type": "application/json", ...(env.MP4_SECRET ? { Authorization: `Bearer ${env.MP4_SECRET}` } : {}) },
-      body: JSON.stringify({ video: file.url, size: max }), signal: AbortSignal.timeout(20000) });
+      body: JSON.stringify({ video: file.url, size: max }), signal: AbortSignal.timeout(15000) });
     if (!r.ok) throw new Error(`mp4 service ${r.status}: ${(await r.text()).slice(0, 200)}`);
     const buf = await r.arrayBuffer();
     if (buf.byteLength > 12e6) throw new Error("converted gif too big");
