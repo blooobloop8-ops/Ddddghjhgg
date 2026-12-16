@@ -382,26 +382,36 @@ function renderAnim(prep, name, o, k = 1, lite = false) {
 }
 
 // gets the first frame of anything (png, jpg, webp, video thumbnail) as one RGBA picture, same route /speechbox uses
+let IMAGES = null; // Cloudflare's Images binding (see wrangler.jsonc). it can read webp, jpg, gif, png and hands back a png
 async function stillPicture(file, max = ANIM_MAX) {
-  const scale = Math.min(1, max / Math.max(file.width, file.height));
-  const url = new URL(file.proxy_url);
-  url.searchParams.set("format", "png");
-  url.searchParams.set("width", Math.max(1, Math.round(file.width * scale)));
-  url.searchParams.set("height", Math.max(1, Math.round(file.height * scale)));
-  const sources = [url.toString()];
-  if (file.content_type === "image/png" && smallEnough(file)) sources.push(file.url); // the untouched original only if it is small
-  sources.push("https://images.weserv.nl/?" + new URLSearchParams(
-    { url: String(file.content_type).startsWith("video/") ? url.toString() : file.url, output: "png", w: String(max), h: String(max), fit: "inside", we: "" }));
-  let problem;
+  const scale = Math.min(1, max / Math.max(file.width, file.height)), w = Math.max(1, Math.round(file.width * scale)), h = Math.max(1, Math.round(file.height * scale));
+  const proxied = new URL(file.proxy_url);
+  proxied.searchParams.set("format", "png");
+  proxied.searchParams.set("width", w);
+  proxied.searchParams.set("height", h);
+  const png = async url => {
+    const r = await grab(url);
+    if (!r.ok || !String(r.headers.get("content-type")).startsWith("image/png")) throw new Error(`download ${r.status} ${String(r.headers.get("content-type")).slice(0, 20)} from ${new URL(url).hostname}`);
+    return r.arrayBuffer();
+  };
+  const sources = [() => png(proxied.toString())];
+  if (IMAGES && !String(file.content_type).startsWith("video/") && (file.size || 0) <= 25e6) sources.push(async () => {
+    const r = await grab(file.url);
+    if (!r.ok) throw new Error(`download ${r.status} from the original`);
+    const out = await IMAGES.input(r.body).transform({ width: w, height: h, fit: "scale-down" }).output({ format: "image/png" });
+    return out.response().arrayBuffer();
+  });
+  if (file.content_type === "image/png" && smallEnough(file)) sources.push(async () => { const r = await grab(file.url); if (!r.ok) throw new Error(`download ${r.status}`); return r.arrayBuffer(); });
+  sources.push(() => png("https://images.weserv.nl/?" + new URLSearchParams(
+    { url: String(file.content_type).startsWith("video/") ? proxied.toString() : file.url, output: "png", w: String(max), h: String(max), fit: "inside", we: "" })));
+  const problems = [];
   for (const source of sources) {
     try {
-      const r = await grab(source);
-      if (!r.ok || !String(r.headers.get("content-type")).startsWith("image/png")) throw new Error(`download ${r.status} from ${new URL(source).hostname} (${file.content_type})`);
-      const pic = await readPng(await r.arrayBuffer());
+      const pic = await readPng(await source());
       return { w: pic.w, h: pic.h, frames: [{ rgba: pic.rgba(), delay: 100 }] };
-    } catch (e) { problem = e; }
+    } catch (e) { problems.push(String(e.message || e)); }
   }
-  throw problem;
+  throw new Error(problems.join(" | "));
 }
 // every frame of a gif, shrunk to fit `max`. null if it could not be read (the caller then falls back to a still)
 async function gifFrames(file, max) {
@@ -455,6 +465,7 @@ async function videoFrames(file, env, max) {
 // frames for the speechbox: a gif keeps all its frames, a video becomes a short gif, and if that isn't possible
 // a video falls back to its thumbnail (one frame)
 export async function loadMotionSource(file, env, max = 256) {
+  IMAGES = env?.IMAGES || null;
   const type = String(file.content_type || "");
   const found = type === "image/gif" ? await gifFrames(file, max) : type.startsWith("video/") ? await videoFrames(file, env, max) : null;
   return found || stillPicture(file, max);
@@ -616,6 +627,7 @@ async function jumpscareMp4(env, file, options, sound) {
   } catch (e) { console.log(e.stack); return null; }
 }
 export async function sendAnimation(i, env) {
+  IMAGES = env?.IMAGES || null;
   const hook = `https://discord.com/api/v10/webhooks/${i.application_id}/${i.token}/messages/@original`;
   try {
     await Promise.race([(async () => {
