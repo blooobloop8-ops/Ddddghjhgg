@@ -114,21 +114,25 @@ const request = (url, st) => {
   const { vw, vh, dsf, sc } = frame(st);
   return { url: pageUrl(url, st), viewport: { width: vw, height: vh, deviceScaleFactor: dsf, isMobile: !!sc.mobile, hasTouch: !!sc.mobile },
     ...(sc.mobile ? { userAgent: MOBILE_UA } : {}), gotoOptions: { waitUntil: "domcontentloaded", timeout: 15000 }, waitForTimeout: 2000,
-    waitForSelector: { selector: "#mw-content-text .mw-parser-output", visible: true, timeout: 8000 }, addStyleTag: [{ content: HIDE }],
+    waitForSelector: { selector: "#mw-content-text .mw-parser-output", visible: true, timeout: 8000 }, addStyleTag: [{ content: HIDE + "html{scroll-behavior:auto!important}" }],
+    // the browser scrolls down itself. this loads the pictures lower on the page, and if the spot is past the end it simply stops at the bottom
+    ...(st.y ? { addScriptTag: [{ content: `window.scrollTo(0, ${Math.round(st.y)});` }] } : {}),
     rejectRequestPattern: BLOCK, rejectResourceTypes: ["media", "websocket"] };
 };
 // the picture of the page at st.y. (measure: also ask how tall the whole page is, so scrolling can stop at the bottom)
 async function shoot(env, url, st, measure) {
   const { vw, vh } = frame(st), base = request(url, st);
-  const height = measure ? browser(env, "scrape", { ...base, elements: [{ selector: "body" }] }, 1, 22000)
+  const height = measure ? browser(env, "scrape", { ...request(url, { ...st, y: 0 }), elements: [{ selector: "body" }] }, 1, 20000)
     .then(async r => (r.ok ? (await r.json()).result?.[0]?.results?.[0]?.height : null)).catch(() => null) : Promise.resolve(null);
-  let res = await browser(env, "screenshot", { ...base, screenshotOptions: { type: "jpeg", quality: 85, captureBeyondViewport: true, clip: { x: 0, y: st.y, width: vw, height: vh } } }, 1, 22000);
-  if (!ok(res)) {
-    const why = `${res.status} ${(await res.text()).slice(0, 160)}`;
+  // 1st try: scroll the browser and take what is on screen
+  let res = await browser(env, "screenshot", { ...base, screenshotOptions: { type: "jpeg", quality: 85 } }, 1, 15000).catch(e => e);
+  if (!(res instanceof Response) || !ok(res)) {
+    const why = res instanceof Response ? `${res.status} ${(await res.text()).slice(0, 160)}` : String(res.message || res);
     console.log("screenshot failed:", why);
-    // some option may have been refused: try again with only the basics
-    const plain = await browser(env, "screenshot", { url: base.url, viewport: base.viewport, gotoOptions: base.gotoOptions, screenshotOptions: { type: "jpeg", quality: 85 } }, 1, 12000);
-    if (!ok(plain)) throw Object.assign(new Error(`browser: ${why}`), { detail: `${plain.status} ${(await plain.text()).slice(0, 150)}`.replace(/\s+/g, " ") });
+    // 2nd try: only the basics, cutting the spot out of the whole page instead
+    const plain = await browser(env, "screenshot", { url: base.url, viewport: base.viewport, gotoOptions: base.gotoOptions,
+      screenshotOptions: { type: "jpeg", quality: 85, captureBeyondViewport: true, ...(st.y ? { clip: { x: 0, y: st.y, width: vw, height: vh } } : {}) } }, 1, 10000).catch(e => e);
+    if (!(plain instanceof Response) || !ok(plain)) throw Object.assign(new Error(`browser: ${why}`), { detail: (plain instanceof Response ? `${plain.status} ${(await plain.text()).slice(0, 150)}` : String(plain.message || plain)).replace(/\s+/g, " ") });
     res = plain;
   }
   const h = await height;
