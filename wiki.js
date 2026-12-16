@@ -113,17 +113,13 @@ const pageUrl = (url, st) => {
 const request = (url, st) => {
   const { vw, vh, dsf, sc } = frame(st);
   return { url: pageUrl(url, st), viewport: { width: vw, height: vh, deviceScaleFactor: dsf, isMobile: !!sc.mobile, hasTouch: !!sc.mobile },
-    ...(sc.mobile ? { userAgent: MOBILE_UA } : {}), gotoOptions: { waitUntil: "domcontentloaded", timeout: 15000 }, waitForTimeout: 3500,
+    ...(sc.mobile ? { userAgent: MOBILE_UA } : {}), gotoOptions: { waitUntil: "load", timeout: 14000 }, waitForTimeout: 2500,
     waitForSelector: { selector: "#mw-content-text .mw-parser-output", visible: true, timeout: 8000 }, addStyleTag: [{ content: HIDE + "html{scroll-behavior:auto!important}" }],
-    // fandom loads pictures and boxes only when they scroll into view, which left blank gaps. so the browser first walks down the whole page (quickly),
-    // turns every lazy picture on, and then goes back to the spot we want. if that spot is past the end it simply stops at the bottom
-    addScriptTag: [{ content: `(async()=>{
-      document.querySelectorAll('img[data-src]').forEach(i=>{i.src=i.dataset.src;i.removeAttribute('data-src');i.classList.remove('lazyload')});
+    // fandom loads pictures only when they come into view, which left blank gaps. so every lazy picture is switched on at once (no walking down the page,
+    // that made the wiki redraw itself and its theme didn't get time to settle). then the browser goes to the spot we want; past the end it just stops at the bottom
+    addScriptTag: [{ content: `document.querySelectorAll('img[data-src]').forEach(i=>{i.src=i.dataset.src;i.removeAttribute('data-src');i.classList.remove('lazyload')});
       document.querySelectorAll('img[loading=lazy]').forEach(i=>{i.loading='eager'});
-      const H=Math.min(document.documentElement.scrollHeight,14000);
-      for(let p=0;p<H;p+=700){window.scrollTo(0,p);await new Promise(r=>setTimeout(r,70));}
-      window.scrollTo(0,${Math.round(st.y)});
-    })();` }],
+      window.scrollTo(0,${Math.round(st.y)});` }],
     rejectRequestPattern: BLOCK, rejectResourceTypes: ["media", "websocket"] };
 };
 // the picture of the page at st.y. (measure: also ask how tall the whole page is, so scrolling can stop at the bottom)
@@ -132,13 +128,13 @@ async function shoot(env, url, st, measure) {
   const height = measure ? browser(env, "scrape", { ...request(url, { ...st, y: 0 }), elements: [{ selector: "body" }] }, 1, 20000)
     .then(async r => (r.ok ? (await r.json()).result?.[0]?.results?.[0]?.height : null)).catch(() => null) : Promise.resolve(null);
   // 1st try: scroll the browser and take what is on screen
-  let res = await browser(env, "screenshot", { ...base, screenshotOptions: { type: "jpeg", quality: 85 } }, 1, 15000).catch(e => e);
+  let res = await browser(env, "screenshot", { ...base, screenshotOptions: { type: "jpeg", quality: 85 } }, 1, 19000).catch(e => e);
   if (!(res instanceof Response) || !ok(res)) {
     const why = res instanceof Response ? `${res.status} ${(await res.text()).slice(0, 160)}` : String(res.message || res);
     console.log("screenshot failed:", why);
     // 2nd try: only the basics, cutting the spot out of the whole page instead
-    const plain = await browser(env, "screenshot", { url: base.url, viewport: base.viewport, gotoOptions: base.gotoOptions,
-      screenshotOptions: { type: "jpeg", quality: 85, captureBeyondViewport: true, ...(st.y ? { clip: { x: 0, y: st.y, width: vw, height: vh } } : {}) } }, 1, 10000).catch(e => e);
+    const plain = await browser(env, "screenshot", { url: base.url, viewport: base.viewport, gotoOptions: { waitUntil: "domcontentloaded", timeout: 6000 },
+      screenshotOptions: { type: "jpeg", quality: 85, captureBeyondViewport: true, ...(st.y ? { clip: { x: 0, y: st.y, width: vw, height: vh } } : {}) } }, 1, 7000).catch(e => e);
     if (!(plain instanceof Response) || !ok(plain)) throw Object.assign(new Error(`browser: ${why}`), { detail: (plain instanceof Response ? `${plain.status} ${(await plain.text()).slice(0, 150)}` : String(plain.message || plain)).replace(/\s+/g, " ") });
     res = plain;
   }
@@ -156,8 +152,8 @@ async function infobox(env, url, st) {
 }
 const hasInfobox = page => /\{\{\s*infobox|<infobox/i.test(page.revisions?.[0]?.slots?.main?.content || "");
 
-// discord only lets the bot work ~30s after answering, so a slow browser must never run past that: give up at 25s
-const within = (p, ms = 25000) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error("browser too slow")), ms))]);
+// discord only lets the bot work ~30s after answering, so a slow browser must never run past that: give up at 27s
+const within = (p, ms = 27000) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error("browser too slow")), ms))]);
 
 // ---- the message and its buttons ----
 // every button carries the view it leads to, so nothing has to be stored: gv:<button>:<y>:<zoom>:<mode>:<screen>:<page height, 0 = not measured yet>
