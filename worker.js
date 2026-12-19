@@ -1,5 +1,4 @@
 import { HELP, HELP_IMAGE, LINE_GONE, deliver, hex, input, oops, sayOptions, text, where, withFiles } from "./shared.js";
-import { LOG_TYPES, sendLogs } from "./logs.js";
 import { broadcast, clean, loadAssets, sendFact, sendMedia, sendQuote, sendSpeech } from "./media.js";
 import { readAttachment, readCssFile, sendTheme, themeCommand, themeForm } from "./themes.js";
 import { GLAGGLEPEDIA, glagglepediaCommand, moveWiki, pxModal, sendWiki } from "./wiki.js";
@@ -36,11 +35,6 @@ export default {
             options: [{ type: 11, name: "attachment", description: "The picture, gif or video to pulse", required: true },
               { type: 4, name: "strength", description: "How hard it throbs, 1 to 10 (default 5)", min_value: 1, max_value: 10 }, { type: 4, name: "speed", description: "How fast it goes, 1 to 10 (default 5)", min_value: 1, max_value: 10 }] },
           ...ANIM_COMMANDS,
-          { name: "logs", description: "Shows the latest Glagglepedia logs, or search the logs of one user.", ...where,
-            options: [{ type: 3, name: "user", description: "Only show logs made by this user" },
-              { type: 3, name: "type", description: "Only show one kind of log", choices: LOG_TYPES.map(([name, value]) => ({ name, value })) },
-              { type: 3, name: "page", description: "Only show logs about this page", max_length: 200 },
-              { type: 4, name: "amount", description: "How many logs to show, 1 to 15 (default 10)", min_value: 1, max_value: 15 }] },
           GLAGGLEPEDIA,
           { name: "help", description: "Begging for help? How pathetic.", ...where },
           { name: "funfact", description: "Gives you a fun fact about us, you probably know that already.", ...where,
@@ -144,10 +138,6 @@ export default {
     if (i.data.name === "help") {
       return Response.json({ type: 4, data: {
         embeds: [{ ...HELP, image: { url: env.HELP_IMAGE || HELP_IMAGE } }], allowed_mentions: { parse: [] } } });
-    }
-    if (i.data.name === "logs") {
-      ctx.waitUntil(sendLogs(i, env));
-      return Response.json({ type: 5 });
     }
     if (i.data.name === ANIM_GROUP && i.data.options?.[0]) {
       ctx.waitUntil(sendAnimation(flattenAnim(i), env));

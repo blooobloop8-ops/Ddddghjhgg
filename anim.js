@@ -643,10 +643,11 @@ const infinityOptions = [att("attachment", "The picture, gif or video to fly abo
   px("owidth", "Width of the finished gif, in pixels", 32, 1000), px("oheight", "Height of the finished gif, in pixels", 32, 1000), secs("duration", "Seconds for one full lap, max 10 (default 4)")];
 const blobOptions = [att("attachment", "The picture, gif or video to squish"), secs("duration", "Seconds for one wobble, max 10 (default 1.5)"), squishOpt,
   px("owidth", "Width of the finished gif, in pixels", 32, 1000), px("oheight", "Height of the finished gif, in pixels", 32, 1000)];
-const morphOptions = [att("attachment", "The picture to start from (sets the size of the gif)"), att("attachment2", "The picture to turn into (scaled to fit)"), secs("duration", "Seconds the pixels take to move, max 10 (default 1.5)", 0.4),
-  { type: 3, name: "fit", description: "How the second picture fits the first (default: fit inside)", choices: [{ name: "Fit inside", value: "contain" }, { name: "Stretch to fill", value: "fill" }, { name: "Fill and crop", value: "cover" }] },
+const morphOptions = [att("attachment", "The picture to start from (sets the size of the gif)"), att("attachment2", "The picture to turn into (scaled to fit)"),
   { type: 3, name: "type", description: "How the change happens (default: pixels fly across)", choices: [{ name: "Default", value: "default" }, { name: "In and out (both pictures get sorted)", value: "inout" }, { name: "In", value: "in" }, { name: "Out", value: "out" },
-    { name: "Fade in and out", value: "fadeinout" }, { name: "Fade in", value: "fadein" }, { name: "Fade out", value: "fadeout" }, { name: "None", value: "none" }] }];
+    { name: "Fade in and out", value: "fadeinout" }, { name: "Fade in", value: "fadein" }, { name: "Fade out", value: "fadeout" }, { name: "None", value: "none" }] },
+    { type: 3, name: "fit", description: "How the second picture fits the first (default: fit inside)", choices: [{ name: "Fit inside", value: "contain" }, { name: "Stretch to fill", value: "fill" }, { name: "Fill and crop", value: "cover" }] },
+  secs("duration", "Seconds the pixels take to move, max 10 (default 1.5)", 0.4)];
 const animCmd = (name, description, options) => ({ name, description, ...where, options });
 export const ANIM_COMMANDS = [
   animCmd("dvd", "Makes a media of yours bounce around the screen like the DVD logo, nostalgic.", [att("attachment", "The picture, gif or video to bounce around"), speedOpt,
@@ -665,11 +666,11 @@ export const ANIM_COMMANDS = [
     px("width", "How wide the circle is, in pixels"), px("height", "How tall the circle is, in pixels"), speedOpt]),
   animCmd("blob", "Makes a media of yours squishy like a blob, gross.", blobOptions),
   animCmd("slime", "Makes a media of yours squishy like a blob, gross.", blobOptions),
-  animCmd("squishy2", "Makes a media of yours squishy like a blob, gross.", blobOptions)
+  animCmd("squishy2", "Makes a media of yours squishy like a blob, gross.", blobOptions),
 ];
 
-const ALIAS = { boss: "infinity", fly: "infinity", transform: "morph", slime: "blob", squishy2: "blob" };
 // all the animation commands live under one command, /anim bounce, /anim spin, /anim morph ... (change the name here to rename it)
+const ALIAS = { boss: "infinity", fly: "infinity", transform: "morph", slime: "blob", squishy2: "blob" };
 export const ANIM_GROUP = "anim";
 export const groupAnims = list => {
   const subs = list.filter(c => ANIMS.has(c.name)).map(c => ({ type: 1, name: c.name, description: c.description, options: c.options }));
@@ -690,7 +691,7 @@ async function jumpscareMp4(env, file, options, sound) {
     const r = await fetch(env.MP4_URL.replace(/\/$/, "") + "/jumpscare", { method: "POST",
       headers: { "Content-Type": "application/json", ...(env.MP4_SECRET ? { Authorization: `Bearer ${env.MP4_SECRET}` } : {}) },
       body: JSON.stringify({ image: url.toString(), sound: sound?.url, zoomtime: options.zoomtime, zoomsize: options.zoomsize }),
-      signal: AbortSignal.timeout(60000) });
+      signal: AbortSignal.timeout(20000) });
     if (!r.ok) throw new Error(`mp4 service ${r.status}: ${(await r.text()).slice(0, 200)}`);
     const blob = await r.blob();
     return blob.size <= ANIM_LIMIT ? new Blob([blob], { type: "video/mp4" }) : null;

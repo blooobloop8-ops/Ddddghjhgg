@@ -124,12 +124,14 @@ function themeVars(c, image) {
 // them (labels, hover colours, mixes), so the page never ends up half-themed.
 const GROUPS = { accent: ["accent", "page-accent-mix"], background: ["body"], page: ["page-background-color", "page-dynamic", "page-text-mix", "page-accent-mix"], secondary: ["page-background-color--secondary"],
   text: ["page-text"], links: ["link"], border: ["border"], nav: ["sticky-nav-background", "sticky-nav-dynamic"], nav_text: ["sticky-nav-text"], header: ["community-header"] };
-function themeBlock(selector, c, image, extra = []) {
+function themeBlock(selector, c, image, extra = [], navAlways = false) {
   const changed = Object.fromEntries(Object.entries(c).filter(([k, v]) => k in WIKI && v && v.toLowerCase() !== WIKI[k]));
   const base = themeVars({}, ""), vars = themeVars({ ...changed }, image);
   const force = [];
   for (const k of Object.keys(changed)) force.push(...GROUPS[k]);
   if (changed.accent || changed.page || changed.text) force.push("page-text-mix", "page-accent-mix");
+  // the navigation bar (the strip along the top) is always written out, so it is never left to the wiki's own green by accident
+  if (navAlways) force.push(...GROUPS.nav, ...GROUPS.nav_text);
   const lines = [];
   for (const [k, val] of Object.entries(vars)) {
     if (k.startsWith("--theme-body-background-image")) { if (image) lines.push(`    ${k}: ${val};`); continue; }
@@ -346,6 +348,22 @@ const fontFamily = (font, google) => {
 };
 const fontRule = family => `body,\nbody *:not(.wds-icon):not([class*="fa-"]):not(.mw-editsection-divider) {\n    font-family: ${family};\n}`;
 
+// The navigation bar: the wiki's own colour for it is green. When a theme has its own page colour but nobody picked a navigation colour,
+// the bar now follows the page colour (and its text picks black or white to stay readable) instead of staying green.
+const picked = v => v && v.toLowerCase() !== WIKI.nav;
+function withNav(c, from = {}) {
+  const o = { ...c }, page = o.page || from.page;
+  if (!picked(o.nav) && page && page.toLowerCase() !== WIKI.page) { o.nav = page; if (!o.nav_text || o.nav_text.toLowerCase() === WIKI.nav_text) o.nav_text = labelOn(page); }
+  return o;
+}
+const navCss = `.fandom-sticky-header {
+    background-color: var(--theme-sticky-nav-background-color);
+    color: var(--theme-sticky-nav-text-color);
+}
+.fandom-sticky-header .wds-icon {
+    fill: var(--theme-sticky-nav-text-color);
+}`;
+
 // The one function both modes use. s is the settings object, base is an optional existing CSS file
 // (the person's attachment) whose rules are all kept; things in s replace the matching bits of it.
 function buildCss(s, base = "") {
@@ -362,10 +380,13 @@ function buildCss(s, base = "") {
 
   if (s.logo) add("Logo", logoCss(s.logo, parseInt(s.logo_size) || 90));
   const hasLight = Object.keys(light).length > 0;
+  const darkN = withNav(dark), lightN = { ...darkN, ...light };
+  if (light.page && !picked(light.nav)) { const n = withNav({ ...light, nav: "" }, dark); lightN.nav = n.nav; lightN.nav_text = picked(light.nav_text) ? light.nav_text : n.nav_text; }
   const mode = hasLight
-    ? [themeBlock(".theme-fandomdesktop-dark", dark, s.wallpaper), themeBlock(".theme-fandomdesktop-light", { ...dark, ...light }, s.wallpaper)].filter(Boolean).join("\n\n")
-    : themeBlock(BOTH, dark, s.wallpaper, props);
+    ? [themeBlock(".theme-fandomdesktop-dark", darkN, s.wallpaper, [], true), themeBlock(".theme-fandomdesktop-light", lightN, s.wallpaper, [], true)].filter(Boolean).join("\n\n")
+    : themeBlock(BOTH, darkN, s.wallpaper, props, true);
   add("Theme", mode);
+  add("Navigation bar", navCss);
   if (hasLight && props.length) add("Other wiki properties", themeBlock(BOTH, {}, "", props));
   if (family && (s.font || s.google_font)) add("Font", fontRule(family));
   if (s.header) add("Community header", headerCss(colourOf(s.header)));
